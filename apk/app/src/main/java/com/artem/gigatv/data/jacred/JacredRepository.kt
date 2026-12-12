@@ -1,14 +1,17 @@
 package com.artem.gigatv.data.jacred
 
 import com.artem.gigatv.data.SettingsRepository
-import java.net.URLEncoder
+import com.artem.gigatv.data.net.awaitParsed
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /**
  * Клиент JacRed — поиск торрент-раздач по заранее собранной базе русских
@@ -18,17 +21,59 @@ import okhttp3.Request
  * Привязки к id Кинопоиска или TMDB в ответе нет — API отдаёт только
  * `name`, `originalname` и год, так что фильм с раздачей сопоставляем сами.
  */
-class JacredRepository(private val settings: SettingsRepository) {
-
-    private val client = OkHttpClient.Builder()
+class JacredRepository(
+    private val serverUrl: Flow<String>,
+    private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(35, TimeUnit.SECONDS)
         .build()
+) {
+    constructor(settings: SettingsRepository) : this(settings.jacredUrl)
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+    private enum class Api { JACKETT, NATIVE }
+    @Volatile private var preferred: Pair<String, Api>? = null
+    private class HttpFailure(val code: Int) : Exception(when (code) {
+        429 -> "Сервис ограничивает частоту запросов. Повторите поиск позже."
+        401, 403 -> "Сервис требует доступ. Проверьте настройки JacRed."
+        404 -> "API поиска не найден (HTTP 404). Проверьте адрес JacRed."
+        else -> "HTTP $code"
+    })
 
     private suspend fun baseUrl(): String =
-        settings.jacredUrl.first().trim().trimEnd('/')
+        serverUrl.first().trim().trimEnd('/')
+
+    private suspend fun fetch(base: String, api: Api, title: String): List<JacredTorrent> {
+        val path = if (api == Api.JACKETT) "api/v2.0/indexers/all/results" else "api/v1.0/torrents"
+        val url = base.toHttpUrl().newBuilder().addPathSegments(path)
+            .addQueryParameter(if (api == Api.JACKETT) "Query" else "search", title.trim())
+            .apply { if (api == Api.NATIVE) addQueryParameter("exact", "true") }
+            .build()
+        val body = client.newCall(Request.Builder().url(url).build()).awaitParsed { response ->
+            if (!response.isSuccessful) throw HttpFailure(response.code)
+            response.body?.string().orEmpty()
+        }
+        val start = body.trimStart()
+        if (api == Api.JACKETT && start.startsWith("{")) {
+            return json.decodeFromString<JackettResponse>(body).results.map { it.toTorrent() }
+        }
+        if (api == Api.NATIVE && start.startsWith("[")) return json.decodeFromString(body)
+        error("Сервис вернул неподдерживаемый ответ. Проверьте адрес JacRed.")
+    }
+
+    private suspend fun fetchCompatible(base: String, title: String): List<JacredTorrent> {
+        val first = preferred?.takeIf { it.first == base }?.second ?: Api.JACKETT
+        val result = try {
+            fetch(base, first, title)
+        } catch (e: HttpFailure) {
+            if (e.code !in setOf(404, 405, 501)) throw e
+            val alternative = if (first == Api.JACKETT) Api.NATIVE else Api.JACKETT
+            return fetch(base, alternative, title).also { preferred = base to alternative }
+        }
+        preferred = base to first
+        return result
+    }
 
     /**
      * Ищет раздачи по названию и отсеивает заведомо чужие: сериалы для фильма
@@ -41,19 +86,7 @@ class JacredRepository(private val settings: SettingsRepository) {
     ): Result<List<JacredTorrent>> = withContext(Dispatchers.IO) {
         if (title.isBlank()) return@withContext Result.success(emptyList())
         runCatching {
-            val query = URLEncoder.encode(title.trim(), "UTF-8")
-            val url = "${baseUrl()}/api/v1.0/torrents?search=$query&exact=true&apikey="
-            val body = client.newCall(Request.Builder().url(url).build()).execute().use { r ->
-                when {
-                    r.code == 429 -> error("сервис ограничивает частоту запросов, попробуйте позже")
-                    !r.isSuccessful -> error("HTTP ${r.code}")
-                    else -> r.body?.string().orEmpty()
-                }
-            }
-            // Публичные зеркала иногда отдают HTML-заглушку вместо JSON.
-            if (!body.trimStart().startsWith("[")) error("сервис вернул не JSON — проверьте адрес")
-
-            val all = json.decodeFromString<List<JacredTorrent>>(body)
+            val all = fetchCompatible(baseUrl(), title)
             val wantYear = year.take(4).toIntOrNull()
             all.asSequence()
                 .filter { it.magnet.isNotBlank() }
@@ -65,6 +98,6 @@ class JacredRepository(private val settings: SettingsRepository) {
                 .distinctBy { it.magnet }
                 .sortedByDescending { it.sid }
                 .toList()
-        }
+        }.onFailure { if (it is CancellationException) throw it }
     }
 }

@@ -47,6 +47,7 @@ import com.artem.gigatv.ui.components.AppButton
 import com.artem.gigatv.ui.details.TorrentSearchSpec
 import com.artem.gigatv.ui.theme.TextMuted
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private enum class Sort(val label: String) {
@@ -78,19 +79,28 @@ fun ReleasesScreen(spec: TorrentSearchSpec, onPlay: (PlaylistItem) -> Unit) {
     var quality by remember { mutableStateOf<Int?>(null) }   // null — все
     var voice by remember { mutableStateOf<String?>(null) }  // null — все
     var openJob by remember { mutableStateOf<Job?>(null) }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
+    var searchFailed by remember { mutableStateOf(false) }
 
     fun search() {
-        scope.launch {
+        searchJob?.cancel()
+        openJob?.cancel()
+        searchJob = scope.launch {
             loading = true
+            searchFailed = false
             status = null
             files = null
-            container.jacred.search(spec.title, spec.year, spec.series)
-                .onSuccess { all = it }
-                .onFailure {
-                    all = emptyList()
-                    status = "Поиск не удался: ${it.message ?: "нет связи"}"
-                }
-            loading = false
+            try {
+                container.jacred.search(spec.title, spec.year, spec.series)
+                    .onSuccess { all = it }
+                    .onFailure {
+                        all = emptyList()
+                        searchFailed = true
+                        status = "Поиск не удался: ${it.message ?: "нет связи"}"
+                    }
+            } finally {
+                if (isActive) loading = false
+            }
         }
     }
 
@@ -221,10 +231,15 @@ fun ReleasesScreen(spec: TorrentSearchSpec, onPlay: (PlaylistItem) -> Unit) {
         }
 
         status?.let { item(key = "status") { Text(it, color = TextMuted) } }
+        if (searchFailed && !loading) {
+            item(key = "retry-search") {
+                AppButton(onClick = { search() }) { Text("Повторить поиск") }
+            }
+        }
 
         if (loading) {
             item(key = "loading") { Text("Ищем в JacRed…", color = TextMuted) }
-        } else {
+        } else if (!searchFailed) {
             item(key = "count") {
                 Text("Показано ${shown.size} из ${all.size}", color = TextMuted)
             }
