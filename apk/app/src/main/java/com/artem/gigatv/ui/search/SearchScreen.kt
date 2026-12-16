@@ -10,6 +10,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.placeCursorAtEnd
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -22,14 +28,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -38,9 +51,10 @@ import com.artem.gigatv.data.catalog.CatalogMovie
 import com.artem.gigatv.data.catalog.CatalogRepository
 import com.artem.gigatv.data.playlist.PlaylistItem
 import com.artem.gigatv.ui.components.AppButton
-import com.artem.gigatv.ui.components.AppTextField
+import com.artem.gigatv.ui.components.AppTextStyle
 import com.artem.gigatv.ui.components.MovieCard
 import com.artem.gigatv.ui.components.RowTitle
+import com.artem.gigatv.ui.components.appTextFieldFrame
 import com.artem.gigatv.ui.theme.TextMuted
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -48,6 +62,7 @@ import kotlinx.coroutines.isActive
 
 @Composable
 fun SearchScreen(
+    onOpenMenu: () -> Unit,
     onOpenMovie: (CatalogMovie) -> Unit,
     onOpenLocal: (PlaylistItem) -> Unit,
     /** Запрос из системного поиска телевизора; пусто — обычный вход в экран. */
@@ -59,19 +74,19 @@ fun SearchScreen(
     val history by container.searchHistory.queries.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
 
-    var query by rememberSaveable(initialQuery) { mutableStateOf(initialQuery) }
+    val field = rememberSaveable(initialQuery, saver = TextFieldState.Saver) {
+        TextFieldState(initialQuery)
+    }
+    val query = field.text.toString()
     var catalogResults by remember { mutableStateOf<List<CatalogMovie>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableStateOf(0) }
 
-    /**
-     * Показывать ли блок истории. Отдельное состояние, а не «поле пустое»:
-     * выбранный из истории запрос не должен убирать её из-под фокуса — иначе
-     * фокусу некуда деться и поверх результатов распахивается боковое меню.
-     */
-    var historyVisible by rememberSaveable(initialQuery) { mutableStateOf(initialQuery.isBlank()) }
-    val fieldFocus = remember { FocusRequester() }
+    // Оставляем историю под фокусом, пока выбранный запрос не начали менять.
+    var historyQuery by rememberSaveable(initialQuery) { mutableStateOf<String?>(null) }
+    val historyVisible = query.isBlank() || query == historyQuery
+    val historyRowFocus = remember { FocusRequester() }
     val clearHistoryFocus = remember { FocusRequester() }
     val historyFocus = remember(history) { history.associateWith { FocusRequester() } }
     var consumeLongPressRelease by remember { mutableStateOf(false) }
@@ -93,6 +108,7 @@ fun SearchScreen(
     }
 
     LaunchedEffect(query, activeCatalog, retry) {
+        if (query != historyQuery) historyQuery = null
         searchError = null
         if (query.trim().length < 2 || activeCatalog == CatalogRepository.NONE) {
             catalogResults = emptyList()
@@ -134,25 +150,18 @@ fun SearchScreen(
                         style = MaterialTheme.typography.headlineMedium,
                         modifier = Modifier.padding(bottom = 16.dp)
                     )
-                    AppTextField(
-                        value = query,
-                        onValueChange = {
-                            query = it
-                            // Набирают вручную — история уступает место результатам,
-                            // а на очищенном поле возвращается.
-                            historyVisible = it.isBlank()
-                        },
-                        placeholder = "Название фильма…",
+                    SearchField(
+                        state = field,
+                        onOpenMenu = onOpenMenu,
                         modifier = Modifier
                             .fillMaxWidth(0.6f)
-                            .focusRequester(fieldFocus)
                             .onPreviewKeyEvent { event ->
                                 if (historyVisible && event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
-                                    (history.firstOrNull()?.let { historyFocus[it] } ?: clearHistoryFocus).requestFocus()
+                                    (if (history.isEmpty()) clearHistoryFocus else historyRowFocus).requestFocus()
                                     true
                                 } else false
                             },
-                        onDone = { keepQuery() }
+                        onDone = { keepQuery(field.text.toString()) }
                     )
                 }
             }
@@ -163,11 +172,17 @@ fun SearchScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         RowTitle("Недавние запросы")
                         if (history.isEmpty()) Text("История поиска пуста", color = TextMuted)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LazyRow(
+                            modifier = Modifier.focusRequester(historyRowFocus),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             items(history, key = { it }) { past ->
                                 AppButton(
                                     modifier = Modifier.focusRequester(historyFocus.getValue(past)),
-                                    onClick = { query = past },
+                                    onClick = {
+                                        historyQuery = past
+                                        field.setTextAndPlaceCursorAtEnd(past)
+                                    },
                                     onLongClick = {
                                         consumeLongPressRelease = true
                                         val index = history.indexOf(past)
@@ -254,4 +269,63 @@ fun SearchScreen(
                 modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 48.dp, vertical = 20.dp))
         }
     }
+}
+
+@Composable
+private fun SearchField(
+    state: TextFieldState,
+    onOpenMenu: () -> Unit,
+    modifier: Modifier,
+    onDone: () -> Unit
+) {
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    var focused by remember { mutableStateOf(false) }
+    // Не сохраняем разрешение на показ клавиатуры при возврате на экран.
+    var editing by remember { mutableStateOf(false) }
+
+    BasicTextField(
+        state = state,
+        lineLimits = TextFieldLineLimits.SingleLine,
+        textStyle = AppTextStyle,
+        cursorBrush = SolidColor(Color.White),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, showKeyboardOnFocus = editing),
+        onKeyboardAction = { performDefaultAction ->
+            onDone()
+            performDefaultAction()
+        },
+        modifier = modifier
+            .onFocusChanged {
+                focused = it.isFocused
+                if (focused) state.edit { placeCursorAtEnd() } else editing = false
+            }
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                        if (event.nativeKeyEvent.repeatCount == 0) {
+                            // Первый ОК запускает сеанс ввода, повторный открывает
+                            // клавиатуру после «Назад», пока фокус остался в поле.
+                            if (editing) keyboard?.show() else editing = true
+                        }
+                        true
+                    }
+                    Key.DirectionDown -> focusManager.moveFocus(FocusDirection.Down)
+                    Key.DirectionUp -> focusManager.moveFocus(FocusDirection.Up)
+                    // При открытой клавиатуре стрелки сначала обрабатывает сама клавиатура.
+                    Key.DirectionLeft -> {
+                        onOpenMenu()
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .appTextFieldFrame(focused),
+        decorator = { inner ->
+            Box {
+                if (state.text.isEmpty()) Text("Название фильма…", color = TextMuted)
+                inner()
+            }
+        }
+    )
 }

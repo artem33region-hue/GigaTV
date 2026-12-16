@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -80,6 +81,9 @@ fun AppButton(
     )
 }
 
+internal val MovieCardWidth = 150.dp
+internal val MovieGridSpacing = 12.dp
+
 @Composable
 fun MovieCard(
     title: String,
@@ -96,13 +100,13 @@ fun MovieCard(
         scale = androidx.tv.material3.CardDefaults.scale(focusedScale = 1f, pressedScale = 1f),
         onClick = onClick,
         onLongClick = { onLongClick?.invoke() },
-        modifier = modifier.width(150.dp).tapClick(onClick)
+        modifier = modifier.width(MovieCardWidth).tapClick(onClick)
     ) {
-        Column {
+        Column(Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
-                    .width(150.dp)
-                    .height(210.dp)
+                    .fillMaxWidth()
+                    .aspectRatio(2f / 3f)
                     .background(CardDark)
             ) {
                 if (!posterLoaded) {
@@ -152,6 +156,7 @@ fun MovieCard(
                 Text(
                     text = subtitle ?: " ",
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall,
                     color = TextMuted
                 )
@@ -169,6 +174,17 @@ fun RowTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+internal val AppTextStyle = TextStyle(color = Color.White, fontSize = 16.sp)
+
+internal fun Modifier.appTextFieldFrame(focused: Boolean): Modifier =
+    border(
+        width = 2.dp,
+        color = if (focused) AccentBlue else Color(0xFF3A4150),
+        shape = RoundedCornerShape(8.dp)
+    )
+        .background(Color(0xFF161A21), RoundedCornerShape(8.dp))
+        .padding(horizontal = 14.dp, vertical = 12.dp)
+
 @Composable
 fun AppTextField(
     value: String,
@@ -183,7 +199,7 @@ fun AppTextField(
         value = value,
         onValueChange = onValueChange,
         singleLine = true,
-        textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
+        textStyle = AppTextStyle,
         cursorBrush = SolidColor(Color.White),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { onDone() }),
@@ -200,13 +216,7 @@ fun AppTextField(
                 }
             }
             .onFocusChanged { focused = it.isFocused }
-            .border(
-                width = 2.dp,
-                color = if (focused) AccentBlue else Color(0xFF3A4150),
-                shape = RoundedCornerShape(8.dp)
-            )
-            .background(Color(0xFF161A21), RoundedCornerShape(8.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .appTextFieldFrame(focused),
         decorationBox = { inner ->
             Box {
                 if (value.isEmpty()) {

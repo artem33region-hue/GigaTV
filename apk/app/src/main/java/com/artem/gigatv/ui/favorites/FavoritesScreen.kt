@@ -22,6 +22,8 @@ import com.artem.gigatv.appContainer
 import com.artem.gigatv.data.favorites.FavoriteItem
 import com.artem.gigatv.data.playlist.PlaylistItem
 import com.artem.gigatv.ui.components.MovieCard
+import com.artem.gigatv.ui.components.MovieCardWidth
+import com.artem.gigatv.ui.components.MovieGridSpacing
 import com.artem.gigatv.ui.theme.TextMuted
 
 @Composable
@@ -52,10 +54,10 @@ fun FavoritesScreen(
         }
 
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 160.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(bottom = 28.dp),
+            columns = GridCells.Adaptive(minSize = MovieCardWidth),
+            horizontalArrangement = Arrangement.spacedBy(MovieGridSpacing),
+            verticalArrangement = Arrangement.spacedBy(MovieGridSpacing),
+            contentPadding = PaddingValues(top = 3.dp, bottom = 28.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             items(favorites, key = { it.key }) { fav ->

@@ -38,9 +38,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalContext
 import com.artem.gigatv.data.update.UpdateInfo
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import androidx.lifecycle.Lifecycle
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -309,26 +312,20 @@ fun AppNav(
     var focusTransfer by remember { mutableStateOf(false) }
     var menuSelection by remember { mutableStateOf(0) }
 
-    // При возврате на верхний уровень (например, из плеера) фокус по умолчанию
-    // падает на первый фокусируемый элемент — полосу меню, и она раскрывается
-    // сама. Один requestFocus не спасает: в момент смены маршрута старый экран
-    // ещё держит фокус, и система переназначает его позже. Поэтому короткая
-    // серия попыток — но меню принудительно закрываем лишь один раз и выходим,
-    // как только фокус дошёл до контента или пользователь сам открыл меню:
-    // иначе цикл ~600 мс отбирал ввод и захлопывал меню до четырёх раз.
-    LaunchedEffect(route, menuSelection) {
-        if (topLevel) {
-            drawerState.setValue(DrawerValue.Closed)
-            repeat(5) {
-                if (contentHasFocus && it > 0 || !focusTransfer && drawerState.currentValue == DrawerValue.Open) {
-                    focusTransfer = false
-                    return@LaunchedEffect
-                }
-                runCatching { contentFocus.requestFocus() }
-                kotlinx.coroutines.delay(120)
-            }
+    // Во время анимации в NavHost есть и старый экран. Его фокус исчезает
+    // при удалении экрана, и тогда Android TV снова раскрывает меню.
+    LaunchedEffect(backStack, menuSelection) {
+        val entry = backStack
+        if (!topLevel || entry == null) {
             focusTransfer = false
+            return@LaunchedEffect
         }
+        focusTransfer = true
+        drawerState.setValue(DrawerValue.Closed)
+        entry.lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
+        withFrameNanos { }
+        if (!contentHasFocus) contentFocus.requestFocus()
+        focusTransfer = false
     }
 
     fun goTo(dest: String) {
@@ -407,6 +404,7 @@ fun AppNav(
             }
             composable("search?q={q}") { entry ->
                 SearchScreen(
+                    onOpenMenu = { currentEntryFocus.requestFocus() },
                     onOpenMovie = { m: CatalogMovie -> nav.openMovie(m.source, m.id, m.isSeries) },
                     onOpenLocal = { item -> nav.openLocal(item) },
                     initialQuery = entry.arguments?.getString("q").orEmpty()

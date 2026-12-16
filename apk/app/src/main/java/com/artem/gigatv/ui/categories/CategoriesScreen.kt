@@ -35,6 +35,8 @@ import com.artem.gigatv.data.catalog.CatalogRepository
 import com.artem.gigatv.data.catalog.Genres
 import com.artem.gigatv.ui.components.AppButton
 import com.artem.gigatv.ui.components.MovieCard
+import com.artem.gigatv.ui.components.MovieCardWidth
+import com.artem.gigatv.ui.components.MovieGridSpacing
 import com.artem.gigatv.ui.theme.TextMuted
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
@@ -138,10 +140,10 @@ fun CategoriesScreen(onOpenMovie: (CatalogMovie) -> Unit) {
         }
 
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 160.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(bottom = 28.dp),
+            columns = GridCells.Adaptive(minSize = MovieCardWidth),
+            horizontalArrangement = Arrangement.spacedBy(MovieGridSpacing),
+            verticalArrangement = Arrangement.spacedBy(MovieGridSpacing),
+            contentPadding = PaddingValues(top = 3.dp, bottom = 28.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             items(movies, key = { "${it.source}-${it.isSeries}-${it.id}" }) { movie ->
