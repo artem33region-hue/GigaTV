@@ -41,16 +41,12 @@ import com.artem.gigatv.appContainer
 import com.artem.gigatv.data.catalog.CatalogMovie
 import com.artem.gigatv.data.external.ExternalPlayer
 import com.artem.gigatv.data.favorites.FavoriteItem
-import com.artem.gigatv.data.jacred.JacredTorrent
 import com.artem.gigatv.data.playlist.PlaylistItem
-import com.artem.gigatv.data.torrserve.TorrFile
-import com.artem.gigatv.data.torrserve.TorrServeRepository
-import com.artem.gigatv.data.torrserve.TorrTorrent
-import com.artem.gigatv.data.torrserve.VIDEO_EXTENSIONS
 import com.artem.gigatv.ui.components.AppButton
 import com.artem.gigatv.ui.theme.BackgroundDark
 import com.artem.gigatv.ui.theme.CardDark
 import com.artem.gigatv.ui.theme.TextMuted
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
@@ -62,7 +58,6 @@ fun CatalogDetailsScreen(
     onOpenReleases: (TorrentSearchSpec) -> Unit
 ) {
     val container = LocalContext.current.appContainer()
-    val scope = rememberCoroutineScope()
     var movie by remember { mutableStateOf<CatalogMovie?>(null) }
     var loading by remember { mutableStateOf(true) }
     var retry by remember { mutableStateOf(0) }
@@ -85,6 +80,14 @@ fun CatalogDetailsScreen(
             )
             if (!loading) {
                 AppButton(onClick = { retry++ }) { Text("Повторить") }
+                // Даже если каталог недоступен, сохранённый фильм можно удалить.
+                val favorites by container.favorites.favorites.collectAsState(initial = emptyList())
+                favorites.firstOrNull {
+                    it.source == source && it.id == movieId && it.series == series
+                }?.let { saved ->
+                    Text(saved.title, style = MaterialTheme.typography.titleMedium)
+                    FavoriteButton(saved, isFavorite = true)
+                }
             }
         }
         return
@@ -95,16 +98,14 @@ fun CatalogDetailsScreen(
         container.playlists.findFor(allPlaylists, current.tmdbId, current.title, current.isSeries)
             ?.let { it.copy(poster = it.poster ?: current.poster) }
     }
-    val favorites by container.favorites.favorites.collectAsState(initial = emptyList())
     val favItem = FavoriteItem(
         source = source,
-        id = current.id,
+        id = movieId,
         title = current.title,
-        series = current.isSeries,
+        series = series,
         poster = current.poster,
         year = current.year
     )
-    val isFav = favorites.any { it.key == favItem.key }
 
     DetailsContent(
         title = current.title,
@@ -131,9 +132,7 @@ fun CatalogDetailsScreen(
         playItem = localItem,
         trailerUrl = current.trailer,
         onPlay = onPlay,
-        favoriteLabel = if (isFav) "★ В избранном" else "☆ В избранное",
-        onToggleFavorite = { scope.launch { container.favorites.toggle(favItem) } },
-        noSourceHint = null,
+        favorite = favItem,
         torrentSearch = TorrentSearchSpec(
             title = current.title,
             year = current.year,
@@ -155,9 +154,6 @@ data class TorrentSearchSpec(
 
 @Composable
 fun LocalDetailsScreen(item: PlaylistItem, onPlay: (PlaylistItem) -> Unit) {
-    val container = LocalContext.current.appContainer()
-    val scope = rememberCoroutineScope()
-    val favorites by container.favorites.favorites.collectAsState(initial = emptyList())
     val favItem = FavoriteItem(
         source = FavoriteItem.SOURCE_LOCAL,
         series = item.isSeries,
@@ -167,7 +163,6 @@ fun LocalDetailsScreen(item: PlaylistItem, onPlay: (PlaylistItem) -> Unit) {
         url = item.url,
         description = item.description
     )
-    val isFav = favorites.any { it.key == favItem.key }
 
     DetailsContent(
         title = item.title,
@@ -178,12 +173,29 @@ fun LocalDetailsScreen(item: PlaylistItem, onPlay: (PlaylistItem) -> Unit) {
         playItem = item,
         trailerUrl = null,
         onPlay = onPlay,
-        favoriteLabel = if (isFav) "★ В избранном" else "☆ В избранное",
-        onToggleFavorite = { scope.launch { container.favorites.toggle(favItem) } },
-        noSourceHint = null,
+        favorite = favItem,
         torrentSearch = null,
         onOpenReleases = {}
     )
+}
+
+@Composable
+private fun FavoriteButton(item: FavoriteItem, isFavorite: Boolean) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    AppButton(onClick = {
+        scope.launch {
+            try {
+                context.appContainer().favorites.setFavorite(item, selected = !isFavorite)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Toast.makeText(context, "Не удалось изменить избранное", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }) {
+        Text(if (isFavorite) "★ Удалить из избранного" else "☆ В избранное")
+    }
 }
 
 @Composable
@@ -196,13 +208,12 @@ private fun DetailsContent(
     playItem: PlaylistItem?,
     trailerUrl: String?,
     onPlay: (PlaylistItem) -> Unit,
-    favoriteLabel: String,
-    onToggleFavorite: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") noSourceHint: String?,
+    favorite: FavoriteItem,
     torrentSearch: TorrentSearchSpec?,
     onOpenReleases: (TorrentSearchSpec) -> Unit
 ) {
     val context = LocalContext.current
+    val favorites by context.appContainer().favorites.favorites.collectAsState(initial = null)
 
     Box(Modifier.fillMaxSize()) {
         if (backdropUrl != null) {
@@ -282,7 +293,9 @@ private fun DetailsContent(
                             Text("Раздачи (JacRed)")
                         }
                     }
-                    AppButton(onClick = onToggleFavorite) { Text(favoriteLabel) }
+                    favorites?.let { list ->
+                        FavoriteButton(favorite, isFavorite = list.any { it.key == favorite.key })
+                    }
                     if (trailerUrl != null) {
                         AppButton(onClick = {
                             try {

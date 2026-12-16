@@ -37,6 +37,15 @@ data class FavoriteItem(
     }
 }
 
+internal fun List<FavoriteItem>.withFavorite(item: FavoriteItem, selected: Boolean): List<FavoriteItem> {
+    val key = item.key
+    return when {
+        !selected -> filterNot { it.key == key }
+        any { it.key == key } -> this
+        else -> this + item
+    }
+}
+
 class FavoritesRepository(private val context: Context) {
 
     private val itemsKey = stringPreferencesKey("items")
@@ -48,24 +57,14 @@ class FavoritesRepository(private val context: Context) {
         } ?: emptyList()
     }
 
-    suspend fun remove(key: String) {
+    // Повторное нажатие до обновления подписи не должно отменять первое.
+    suspend fun setFavorite(item: FavoriteItem, selected: Boolean) {
         context.favoritesStore.edit { prefs ->
             val current = prefs[itemsKey]?.let { raw ->
-                runCatching { json.decodeFromString<List<FavoriteItem>>(raw) }.getOrNull()
+                json.decodeFromString<List<FavoriteItem>>(raw)
             } ?: emptyList()
-            prefs[itemsKey] = json.encodeToString(current.filterNot { it.key == key })
-        }
-    }
-
-    suspend fun toggle(item: FavoriteItem) {
-        context.favoritesStore.edit { prefs ->
-            val current = prefs[itemsKey]?.let { raw ->
-                runCatching { json.decodeFromString<List<FavoriteItem>>(raw) }.getOrNull()
-            } ?: emptyList()
-            val updated =
-                if (current.any { it.key == item.key }) current.filterNot { it.key == item.key }
-                else current + item
-            prefs[itemsKey] = json.encodeToString(updated)
+            val updated = current.withFavorite(item, selected)
+            if (updated != current) prefs[itemsKey] = json.encodeToString(updated)
         }
     }
 }

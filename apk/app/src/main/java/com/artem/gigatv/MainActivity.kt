@@ -323,7 +323,9 @@ fun AppNav(
         focusTransfer = true
         drawerState.setValue(DrawerValue.Closed)
         entry.lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
-        withFrameNanos { }
+        // При возврате из фильма NavHost удаляет старый экран в следующей
+        // композиции. До её применения contentHasFocus ещё относится к фильму.
+        repeat(2) { withFrameNanos { } }
         if (!contentHasFocus) contentFocus.requestFocus()
         focusTransfer = false
     }
@@ -334,9 +336,11 @@ fun AppNav(
         drawerState.setValue(DrawerValue.Closed)
         if (route == dest) return
         nav.navigate(dest) {
-            popUpTo("home") { saveState = true }
+            // Внутри поиска «Назад» из карточки возвращает запрос. При смене
+            // раздела через меню старую строку и позицию списка не восстанавливаем.
+            popUpTo("home") { saveState = route != "search" }
             launchSingleTop = true
-            restoreState = true
+            restoreState = dest != "search"
         }
     }
 
@@ -352,7 +356,7 @@ fun AppNav(
                 // перекомпонует весь NavHost вместе с рядами постеров, и анимация
                 // проседает до ~117 мс на кадр вместо 8 мс.
                 LaunchedEffect(drawerValue, route) {
-                    if (drawerValue == DrawerValue.Open && !focusTransfer) {
+                    if (drawerValue == DrawerValue.Open && !focusTransfer && !contentHasFocus) {
                         runCatching { currentEntryFocus.requestFocus() }
                     }
                 }

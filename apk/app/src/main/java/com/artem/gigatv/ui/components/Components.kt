@@ -99,7 +99,7 @@ fun MovieCard(
     Card(
         scale = androidx.tv.material3.CardDefaults.scale(focusedScale = 1f, pressedScale = 1f),
         onClick = onClick,
-        onLongClick = { onLongClick?.invoke() },
+        onLongClick = onLongClick,
         modifier = modifier.width(MovieCardWidth).tapClick(onClick)
     ) {
         Column(Modifier.fillMaxWidth()) {
