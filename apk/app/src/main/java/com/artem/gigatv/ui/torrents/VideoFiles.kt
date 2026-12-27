@@ -51,9 +51,13 @@ internal fun playbackTitle(name: String, file: TorrFile): String {
 }
 
 @Composable
-fun VideoFileBrowser(files: List<TorrFile>, identity: String, onPlay: (TorrFile) -> Unit,
-                     onExternal: ((TorrFile) -> Unit)? = null, modifier: Modifier = Modifier,
-                     initialFileId: Int? = null) {
+fun VideoFileBrowser(
+    files: List<TorrFile>,
+    identity: String,
+    onPlay: (TorrFile) -> Unit,
+    modifier: Modifier = Modifier,
+    initialFileId: Int? = null
+) {
     val groups = remember(files) {
         files.groupBy { episodeInfo(it).first ?: -1 }.toSortedMap().mapValues { (_, group) ->
             group.sortedWith(compareBy<TorrFile> { episodeInfo(it).second ?: Int.MAX_VALUE }
@@ -96,18 +100,18 @@ fun VideoFileBrowser(files: List<TorrFile>, identity: String, onPlay: (TorrFile)
             }
             LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                 items(seasonFiles, key = { it.id }) { file ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                        AppButton(onClick = { selectedFileId = file.id; onPlay(file) },
-                            modifier = Modifier.weight(1f).then(
-                                if (file.id == selectedFileId) Modifier.focusRequester(episodeFocus) else Modifier
-                            )) {
-                            Column {
-                                episodeInfo(file).second?.let { Text("Серия $it") }
-                                Text(file.fileName, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                        onExternal?.let { external ->
-                            AppButton(onClick = { selectedFileId = file.id; external(file) }) { Text("Внешний") }
+                    AppButton(
+                        onClick = {
+                            selectedFileId = file.id
+                            onPlay(file)
+                        },
+                        modifier = Modifier.fillMaxWidth().then(
+                            if (file.id == selectedFileId) Modifier.focusRequester(episodeFocus) else Modifier
+                        )
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            episodeInfo(file).second?.let { Text("Серия $it") }
+                            Text(file.fileName, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

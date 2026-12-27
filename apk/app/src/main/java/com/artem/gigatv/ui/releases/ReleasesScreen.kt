@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.artem.gigatv.appContainer
-import com.artem.gigatv.data.external.ExternalPlayer
 import com.artem.gigatv.data.jacred.JacredTorrent
 import com.artem.gigatv.data.playlist.PlaylistItem
 import com.artem.gigatv.data.torrserve.TorrFile
@@ -56,14 +55,13 @@ private enum class Sort(val label: String) {
 
 /**
  * Отдельный экран раздач: поиск в JacRed, фильтры по качеству и озвучке,
- * сортировка. Выбор раздачи добавляет её в TorrServe и открывает плеер.
+ * сортировка. Выбор раздачи добавляет её в TorrServe и открывает список файлов.
  */
 @Composable
 fun ReleasesScreen(spec: TorrentSearchSpec, onPlay: (PlaylistItem) -> Unit) {
     val context = LocalContext.current
     val container = context.appContainer()
     val scope = rememberCoroutineScope()
-    val hasExternal = remember { ExternalPlayer.isAvailable(context) }
 
     var loading by remember { mutableStateOf(true) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -184,12 +182,6 @@ fun ReleasesScreen(spec: TorrentSearchSpec, onPlay: (PlaylistItem) -> Unit) {
             AppButton(onClick = { files = null; search() }) { Text("Назад к раздачам") }
             VideoFileBrowser(chosen.second, chosen.first.hash,
                 onPlay = { play(chosen.first, it) },
-                onExternal = if (hasExternal) { file ->
-                    scope.launch {
-                        ExternalPlayer.open(context, container.torrserve.streamUrl(chosen.first.hash, file), playbackTitle(spec.title, file))
-                    }
-                    Unit
-                } else null,
                 modifier = Modifier.weight(1f))
         }
         return
