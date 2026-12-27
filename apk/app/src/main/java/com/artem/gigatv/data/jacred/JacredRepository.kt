@@ -39,9 +39,9 @@ class JacredRepository(
     @Volatile private var preferred: Pair<String, Api>? = null
     private class HttpFailure(val code: Int) : Exception(when (code) {
         429 -> "Сервис ограничивает частоту запросов. Повторите поиск позже."
-        401 -> "JacRed запрашивает авторизацию (HTTP 401)."
-        403 -> "JacRed отказал в доступе (HTTP 403)."
-        404 -> "API поиска не найден (HTTP 404). Проверьте адрес JacRed."
+        401 -> "Для поиска раздач нужна авторизация (HTTP 401)."
+        403 -> "Сервер поиска отказал в доступе (HTTP 403)."
+        404 -> "Сервис поиска не найден (HTTP 404). Проверьте адрес сервера."
         else -> "HTTP $code"
     })
 
@@ -63,7 +63,7 @@ class JacredRepository(
             return json.decodeFromString<JackettResponse>(body).results.map { it.toTorrent() }
         }
         if (api == Api.NATIVE && start.startsWith("[")) return json.decodeFromString(body)
-        error("Сервис вернул неподдерживаемый ответ. Проверьте адрес JacRed.")
+        error("Сервис вернул неподдерживаемый ответ. Проверьте адрес сервера.")
     }
 
     private suspend fun fetchCompatible(base: String, title: String): List<JacredTorrent> {
@@ -93,7 +93,7 @@ class JacredRepository(
         val query = try {
             JacredQuery(baseUrl(), title.trim(), year.trim(), series)
         } catch (_: IOException) {
-            return@withContext Results(emptyList(), error = "Не удалось прочитать настройки JacRed.")
+            return@withContext Results(emptyList(), error = "Не удалось прочитать настройки поиска раздач.")
         }
         if (preferSaved) cache?.read(query)?.let { return@withContext Results(it, saved = true) }
         val error = try {
@@ -109,8 +109,8 @@ class JacredRepository(
         } catch (e: Exception) {
             when (e) {
                 is HttpFailure -> e.message
-                is IOException -> "Не удаётся связаться с JacRed."
-                else -> "Не удалось получить список раздач JacRed."
+                is IOException -> "Не удаётся связаться с сервером поиска."
+                else -> "Не удалось получить список раздач."
             }
         }
         val saved = if (preferSaved) null else cache?.read(query)

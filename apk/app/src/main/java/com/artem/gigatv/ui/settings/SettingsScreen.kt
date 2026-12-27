@@ -22,6 +22,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.artem.gigatv.BuildConfig
 import com.artem.gigatv.appContainer
+import com.artem.gigatv.data.DEFAULT_JACRED_URL
 import com.artem.gigatv.data.catalog.CatalogRepository
 import com.artem.gigatv.ui.components.AppButton
 import com.artem.gigatv.ui.components.AppTextField
@@ -36,7 +37,7 @@ fun SettingsScreen() {
     val savedTmdbKey by container.settings.tmdbApiKey.collectAsState(initial = "")
     val activeCatalog by container.catalog.active.collectAsState()
 
-    val savedJacred by container.settings.jacredUrl.collectAsState(initial = "")
+    val savedJacred by container.settings.jacredUrl.collectAsState(initial = DEFAULT_JACRED_URL)
 
     var tmdbKeyInput by remember { mutableStateOf("") }
     var jacredInput by remember { mutableStateOf("") }
@@ -116,9 +117,10 @@ fun SettingsScreen() {
 
         item(key = "jacred") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Поиск раздач (JacRed)", style = MaterialTheme.typography.titleLarge)
+                Text("Поиск раздач", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Адрес: $savedJacred",
+                    if (savedJacred.trimEnd('/').equals(DEFAULT_JACRED_URL, ignoreCase = true))
+                        "Сервер по умолчанию" else "Адрес: $savedJacred",
                     color = TextMuted
                 )
                 Row(
@@ -128,7 +130,7 @@ fun SettingsScreen() {
                     AppTextField(
                         value = jacredInput,
                         onValueChange = { jacredInput = it },
-                        placeholder = "https://jac.red",
+                        placeholder = "Адрес сервера поиска",
                         modifier = Modifier.fillMaxWidth(0.5f)
                     )
                     AppButton(onClick = {

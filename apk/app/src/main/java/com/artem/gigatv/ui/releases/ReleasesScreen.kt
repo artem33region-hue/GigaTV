@@ -287,7 +287,7 @@ fun ReleasesScreen(
                     }
                 }
                 val message = when {
-                    loading -> "Ищем в JacRed…"
+                    loading -> "Ищем раздачи…"
                     all.isNotEmpty() -> (if (results?.saved == true) "Сохранённый список · " else "") +
                         "Показано ${shown.size} из ${all.size}"
                     chosen != null -> "Другие раздачи пока недоступны"

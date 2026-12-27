@@ -290,7 +290,7 @@ private fun DetailsContent(
                     // Раздачи — отдельным экраном с фильтрами и сортировкой.
                     if (torrentSearch != null) {
                         AppButton(onClick = { onOpenReleases(torrentSearch) }) {
-                            Text("Раздачи (JacRed)")
+                            Text("Раздачи")
                         }
                     }
                     favorites?.let { list ->

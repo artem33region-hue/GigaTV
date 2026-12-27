@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
+internal const val DEFAULT_JACRED_URL = "https://jac.red"
 
 class SettingsRepository(private val context: Context) {
     private val keyTmdb = stringPreferencesKey("tmdb_api_key")
@@ -44,7 +45,7 @@ class SettingsRepository(private val context: Context) {
      * отдавало HTML-заглушку вместо JSON.
      */
     val jacredUrl: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[keyJacred]?.takeIf { it.isNotBlank() } ?: "https://jac.red"
+        prefs[keyJacred]?.takeIf { it.isNotBlank() } ?: DEFAULT_JACRED_URL
     }
 
     suspend fun setTmdbApiKey(value: String) {
