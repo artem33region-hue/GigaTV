@@ -466,18 +466,8 @@ fun AppNav(
             composable("torrent-files/{data}") { entry ->
                 val data = entry.arguments?.getString("data") ?: return@composable
                 val request = DeepLink.decodePlay(data) ?: return@composable
-                ResumeTorrentScreen(request,
-                    onBack = { nav.popBackStack() },
-                    onPlay = { nav.openPlayer(it.url, it.title, it.poster) },
-                    onOpenReleases = { spec ->
-                        if (nav.currentBackStackEntry == entry) {
-                            nav.navigate("releases/" + DeepLink.encode(
-                                DeepLink.json.encodeToString(TorrentSearchSpec.serializer(), spec)
-                            )) {
-                                popUpTo(entry.destination.id) { inclusive = true }
-                            }
-                        }
-                    })
+                ResumeTorrentScreen(request, onBack = { nav.popBackStack() },
+                    onPlay = { nav.openPlayer(it) })
             }
             composable("player/{data}") { entry ->
                 val data = entry.arguments?.getString("data") ?: return@composable

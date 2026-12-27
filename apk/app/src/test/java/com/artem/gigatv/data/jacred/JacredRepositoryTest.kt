@@ -9,9 +9,13 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class JacredRepositoryTest {
+    @get:Rule val temp = TemporaryFolder()
+
     @Test fun mapsJackettMetadataAndFiltersYearCategoryAndDuplicates() = runBlocking {
         MockWebServer().use { server ->
             server.start()
@@ -23,7 +27,7 @@ class JacredRepositoryTest {
                 {"Title":"Old film","MagnetUri":"magnet:?xt=urn:btih:c","info":{"relased":2024}}
             ]}"""))
             val repository = JacredRepository(flowOf(server.url("/").toString()))
-            val movie = repository.search("Film & sequel", "2025", false).getOrThrow().single()
+            val movie = repository.search("Film & sequel", "2025", false).releases.single()
             assertEquals(2160, movie.quality)
             assertEquals(listOf("Studio"), movie.voices)
             assertEquals(40, movie.sid)
@@ -41,8 +45,10 @@ class JacredRepositoryTest {
             server.enqueue(MockResponse().setBody("""[{"title":"Film","magnet":"magnet:?xt=test","types":["movie"]}]"""))
             server.enqueue(MockResponse().setBody("[]"))
             val repository = JacredRepository(flowOf(server.url("/").toString()))
-            assertEquals("Film", repository.search("Film", "", false).getOrThrow().single().title)
-            assertTrue(repository.search("Other", "", false).getOrThrow().isEmpty())
+            assertEquals("Film", repository.search("Film", "", false).releases.single().title)
+            val empty = repository.search("Other", "", false)
+            assertNull(empty.error)
+            assertTrue(empty.releases.isEmpty())
             assertTrue(server.takeRequest(1, TimeUnit.SECONDS)!!.path!!.startsWith("/api/v2.0/"))
             repeat(2) { assertTrue(server.takeRequest(1, TimeUnit.SECONDS)!!.path!!.startsWith("/api/v1.0/torrents?")) }
         }
@@ -53,7 +59,7 @@ class JacredRepositoryTest {
             server.start()
             server.enqueue(MockResponse().setResponseCode(429))
             val repository = JacredRepository(flowOf(server.url("/").toString()))
-            assertTrue(repository.search("Film", "", false).isFailure)
+            assertNotNull(repository.search("Film", "", false).error)
             assertEquals(1, server.requestCount)
         }
     }
@@ -64,8 +70,53 @@ class JacredRepositoryTest {
             val repository = JacredRepository(flowOf(server.url("/").toString()))
             for (body in listOf("<html>offline</html>", "{}")) {
                 server.enqueue(MockResponse().setBody(body))
-                assertTrue(repository.search("Film", "", false).isFailure)
+                assertNotNull(repository.search("Film", "", false).error)
             }
+        }
+    }
+
+    @Test fun returnAfterRestartUsesLastListAndRefreshPreservesItUntilNewResultsArrive() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            fun repo() = JacredRepository(flowOf(server.url("/").toString()), cacheDirectory = temp.root)
+            fun film(title: String) = MockResponse().setBody(
+                """{"Results":[{"Title":"$title","MagnetUri":"magnet:?xt=test"}]}"""
+            )
+            server.enqueue(film("First"))
+            server.enqueue(MockResponse().setResponseCode(403))
+            server.enqueue(MockResponse().setBody("""{"Results":[]}"""))
+            server.enqueue(film("New"))
+            assertEquals("First", repo().search("Film", "2005", false).releases.single().title)
+            val restored = repo().search(" Film ", "2005", false, preferSaved = true)
+            assertTrue(restored.saved)
+            assertNull(restored.error)
+            assertEquals("First", restored.releases.single().title)
+            assertEquals(1, server.requestCount)
+            val denied = repo().search("Film", "2005", false)
+            assertTrue(denied.error.orEmpty().contains("403"))
+            assertEquals(restored.releases, denied.releases)
+            assertEquals(2, server.requestCount)
+            assertEquals(restored, repo().search("Film", "2005", false))
+            val refreshed = repo().search("Film", "2005", false)
+            assertFalse(refreshed.saved)
+            assertEquals("New", refreshed.releases.single().title)
+            assertEquals(refreshed.releases, repo().search("Film", "2005", false, preferSaved = true).releases)
+            assertEquals(4, server.requestCount)
+        }
+    }
+
+    @Test fun oldHistoryWithoutSavedResultsMakesOnlyOneRequestAndReportsAccessErrors() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val repo = JacredRepository(flowOf(server.url("/").toString()), cacheDirectory = temp.root)
+            for (code in listOf(401, 403)) {
+                server.enqueue(MockResponse().setResponseCode(code))
+                val result = repo.search("Film", "2005", false, preferSaved = true)
+                assertFalse(result.saved)
+                assertTrue(result.releases.isEmpty())
+                assertTrue(result.error.orEmpty().contains("HTTP $code"))
+            }
+            assertEquals(2, server.requestCount)
         }
     }
 

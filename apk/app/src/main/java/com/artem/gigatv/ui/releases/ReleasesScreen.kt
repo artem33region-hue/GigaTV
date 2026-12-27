@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.serialization.json.Json
@@ -26,16 +28,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.artem.gigatv.appContainer
+import com.artem.gigatv.data.jacred.JacredRepository
 import com.artem.gigatv.data.jacred.JacredTorrent
 import com.artem.gigatv.data.playlist.PlaylistItem
 import com.artem.gigatv.data.torrserve.TorrFile
@@ -46,63 +53,66 @@ import com.artem.gigatv.ui.components.AppButton
 import com.artem.gigatv.ui.details.TorrentSearchSpec
 import com.artem.gigatv.ui.theme.TextMuted
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private enum class Sort(val label: String) {
     SEEDS("По сидам"), SIZE("По размеру"), DATE("По дате")
 }
 
+// Живёт вместе с записью NavHost, в том числе пока открыт плеер.
+// Список с длинными magnet-ссылками не попадает в Bundle.
+internal class ReleasesViewModel : ViewModel() {
+    var results by mutableStateOf<JacredRepository.Results?>(null)
+        private set
+    var lastOpened: String? = null
+
+    suspend fun load(repository: JacredRepository, spec: TorrentSearchSpec, returning: Boolean) {
+        if (returning && results != null) return
+        val response = repository.search(spec.title, spec.year, spec.series, preferSaved = returning)
+        val previous = results
+        results = if (response.releases.isEmpty() && previous != null && previous.releases.isNotEmpty()) {
+            previous.copy(saved = true, error = response.error)
+        } else response
+    }
+}
+
+@Composable
+internal fun rememberSelectedTorrent() = rememberSaveable(stateSaver = Saver<TorrTorrent?, String>(
+    save = { t -> t?.let { Json.encodeToString(TorrTorrent.serializer(), it) } },
+    restore = { Json.decodeFromString(TorrTorrent.serializer(), it) }
+)) { mutableStateOf<TorrTorrent?>(null) }
+
+private fun TorrTorrent.videos() = file_stats.orEmpty()
+    .filter { it.ext in VIDEO_EXTENSIONS }
+    .sortedByDescending { it.length }
+
 /**
  * Отдельный экран раздач: поиск в JacRed, фильтры по качеству и озвучке,
  * сортировка. Выбор раздачи добавляет её в TorrServe и открывает список файлов.
  */
 @Composable
-fun ReleasesScreen(spec: TorrentSearchSpec, onPlay: (PlaylistItem) -> Unit) {
+fun ReleasesScreen(
+    spec: TorrentSearchSpec,
+    onPlay: (PlaylistItem) -> Unit,
+    selected: MutableState<TorrTorrent?> = rememberSelectedTorrent(),
+    initialFileId: Int? = null
+) {
     val context = LocalContext.current
     val container = context.appContainer()
     val scope = rememberCoroutineScope()
 
-    var loading by remember { mutableStateOf(true) }
+    val model: ReleasesViewModel = viewModel()
+    val results = model.results
+    val all = results?.releases.orEmpty()
+    var showFiles by rememberSaveable { mutableStateOf(selected.value != null) }
+    val chosen = selected.value
+    val listState = rememberLazyListState()
+    var loading by remember { mutableStateOf(results == null) }
     var status by remember { mutableStateOf<String?>(null) }
-    var all by remember { mutableStateOf<List<JacredTorrent>>(emptyList()) }
-    var files by rememberSaveable(stateSaver = Saver<Pair<TorrTorrent, List<TorrFile>>?, String>(
-        save = { value -> value?.let { Json.encodeToString(TorrTorrent.serializer(), it.first) } },
-        restore = { Json.decodeFromString(TorrTorrent.serializer(), it).let { t ->
-            t to t.file_stats.orEmpty().filter { it.ext in VIDEO_EXTENSIONS }
-        } }
-    )) { mutableStateOf<Pair<TorrTorrent, List<TorrFile>>?>(null) }
-
-    var sort by remember { mutableStateOf(Sort.SEEDS) }
-    var quality by remember { mutableStateOf<Int?>(null) }   // null — все
-    var voice by remember { mutableStateOf<String?>(null) }  // null — все
+    var sort by rememberSaveable { mutableStateOf(Sort.SEEDS) }
+    var quality by rememberSaveable { mutableStateOf<Int?>(null) }
+    var voice by rememberSaveable { mutableStateOf<String?>(null) }
     var openJob by remember { mutableStateOf<Job?>(null) }
-    var searchJob by remember { mutableStateOf<Job?>(null) }
-    var searchFailed by remember { mutableStateOf(false) }
-
-    fun search() {
-        searchJob?.cancel()
-        openJob?.cancel()
-        searchJob = scope.launch {
-            loading = true
-            searchFailed = false
-            status = null
-            files = null
-            try {
-                container.jacred.search(spec.title, spec.year, spec.series)
-                    .onSuccess { all = it }
-                    .onFailure {
-                        all = emptyList()
-                        searchFailed = true
-                        status = "Поиск не удался: ${it.message ?: "нет связи"}"
-                    }
-            } finally {
-                if (isActive) loading = false
-            }
-        }
-    }
-
-    LaunchedEffect(spec.title) { if (files == null) search() }
 
     fun play(torrent: TorrTorrent, file: TorrFile) {
         scope.launch {
@@ -123,7 +133,6 @@ fun ReleasesScreen(spec: TorrentSearchSpec, onPlay: (PlaylistItem) -> Unit) {
         openJob?.cancel()
         openJob = scope.launch {
             status = "Открываем раздачу в TorrServe…"
-            files = null
             val torrent = when (val r = container.torrserve.add(release.magnet)) {
                 is TorrServeRepository.AddResult.Ready -> r.torrent
                 TorrServeRepository.AddResult.ServerUnavailable -> {
@@ -137,15 +146,50 @@ fun ReleasesScreen(spec: TorrentSearchSpec, onPlay: (PlaylistItem) -> Unit) {
                 }
             }
             status = null
-            context.saveTorrentSearch(torrent.hash, spec)
-            val videos = torrent.file_stats.orEmpty()
-                .filter { it.ext in VIDEO_EXTENSIONS }
-                .sortedByDescending { it.length }
-            when {
-                videos.isEmpty() -> status = "В раздаче нет видеофайлов."
-                else -> files = torrent to videos
+            if (torrent.file_stats.orEmpty().none { it.ext in VIDEO_EXTENSIONS }) {
+                status = "В раздаче нет видеофайлов."
+            } else {
+                context.saveTorrentSearch(torrent.hash, spec)
+                model.lastOpened = release.magnet
+                selected.value = torrent
+                showFiles = true
             }
         }
+    }
+
+    // Начинаем поиск только при переходе к списку. Пока открыты файлы, уже начатый
+    // запрос может завершиться, чтобы быстрые переходы туда и обратно не дублировали его.
+    var request by remember { mutableStateOf(if (showFiles) -1 else 0) }
+    fun backToReleases() {
+        showFiles = false
+        if (request < 0) request = 0
+    }
+    LaunchedEffect(request) {
+        if (request < 0) return@LaunchedEffect
+        val returning = request == 0 && chosen != null
+        loading = !returning || model.results == null
+        model.load(container.jacred, spec, returning)
+        val updated = model.results?.releases.orEmpty()
+        if (updated.none { it.quality == quality }) quality = null
+        if (updated.none { voice in it.voices }) voice = null
+        loading = false
+    }
+
+    BackHandler(enabled = showFiles) { backToReleases() }
+    if (showFiles && chosen != null) {
+        val videos = remember(chosen) { chosen.videos() }
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize().padding(48.dp)
+        ) {
+            Text(chosen.displayName, style = MaterialTheme.typography.headlineSmall)
+            AppButton(onClick = { backToReleases() }) { Text("Назад к раздачам") }
+            if (videos.isEmpty()) Text("В раздаче нет видеофайлов.")
+            else VideoFileBrowser(videos, chosen.hash,
+                onPlay = { play(chosen, it) },
+                modifier = Modifier.weight(1f), initialFileId = initialFileId)
+        }
+        return
     }
 
     // Набор качеств и озвучек для фильтров — из того, что реально нашлось.
@@ -166,28 +210,23 @@ fun ReleasesScreen(spec: TorrentSearchSpec, onPlay: (PlaylistItem) -> Unit) {
             .toList()
     }
 
-    BackHandler(enabled = files != null) {
-        files = null
-        search()
+    // После выхода из файлов ОК сразу открывает выбранную раздачу.
+    val returnFocus = remember { FocusRequester() }
+    val target = remember(shown) {
+        shown.firstOrNull { it.magnet == model.lastOpened }?.magnet ?: shown.firstOrNull()?.magnet
     }
-
-    val chosen = files
-    if (chosen != null) {
-        // Выбор файла из многосерийной раздачи.
-        Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxSize().padding(48.dp)
-        ) {
-            Text(chosen.first.displayName, style = MaterialTheme.typography.headlineSmall)
-            AppButton(onClick = { files = null; search() }) { Text("Назад к раздачам") }
-            VideoFileBrowser(chosen.second, chosen.first.hash,
-                onPlay = { play(chosen.first, it) },
-                modifier = Modifier.weight(1f))
+    var restoreFocus by remember { mutableStateOf(chosen != null) }
+    LaunchedEffect(loading, target) {
+        if (!restoreFocus || loading) return@LaunchedEffect
+        restoreFocus = false
+        withFrameNanos { }
+        if (listState.layoutInfo.visibleItemsInfo.any { it.key == (target ?: "current") }) {
+            returnFocus.requestFocus()
         }
-        return
     }
 
     LazyColumn(
+        state = listState,
         verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(horizontal = 48.dp, vertical = 28.dp),
         modifier = Modifier.fillMaxSize()
@@ -196,7 +235,7 @@ fun ReleasesScreen(spec: TorrentSearchSpec, onPlay: (PlaylistItem) -> Unit) {
             Text("Раздачи: ${spec.title}", style = MaterialTheme.typography.headlineMedium)
         }
 
-        item(key = "sort") {
+        if (all.isNotEmpty()) item(key = "sort") {
             ChipRow("Сортировка", Sort.entries.map { it.label }, sort.label) { label ->
                 sort = Sort.entries.first { it.label == label }
             }
@@ -222,25 +261,49 @@ fun ReleasesScreen(spec: TorrentSearchSpec, onPlay: (PlaylistItem) -> Unit) {
             }
         }
 
-        status?.let { item(key = "status") { Text(it, color = TextMuted) } }
-        if (searchFailed && !loading) {
-            item(key = "retry-search") {
-                AppButton(onClick = { search() }) { Text("Повторить поиск") }
+        if (chosen != null && all.isEmpty()) {
+            item(key = "current") {
+                AppButton(onClick = { showFiles = true }, modifier = Modifier.focusRequester(returnFocus)) {
+                    Column {
+                        Text("Открыть файлы текущей раздачи")
+                        Text(chosen.displayName, maxLines = 2, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
         }
-
-        if (loading) {
-            item(key = "loading") { Text("Ищем в JacRed…", color = TextMuted) }
-        } else if (!searchFailed) {
-            item(key = "count") {
-                Text("Показано ${shown.size} из ${all.size}", color = TextMuted)
-            }
-            items(shown, key = { it.magnet }) { release ->
-                AppButton(onClick = { open(release) }) {
-                    Column {
-                        Text(release.title, maxLines = 2)
-                        Text(release.summary, style = MaterialTheme.typography.bodySmall, color = TextMuted)
+        status?.let { item(key = "status") { Text(it, color = TextMuted) } }
+        if (!loading && results?.error != null && (chosen == null || request > 0)) {
+            item(key = "error") { Text(results.error, color = TextMuted) }
+        }
+        item(key = "refresh") {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (!loading) {
+                    AppButton(onClick = {
+                        openJob?.cancel()
+                        status = null
+                        request++
+                    }) {
+                        Text(if (all.isEmpty()) "Повторить поиск" else "Обновить")
                     }
+                }
+                val message = when {
+                    loading -> "Ищем в JacRed…"
+                    all.isNotEmpty() -> (if (results?.saved == true) "Сохранённый список · " else "") +
+                        "Показано ${shown.size} из ${all.size}"
+                    chosen != null -> "Другие раздачи пока недоступны"
+                    results?.error == null -> "Раздачи не найдены"
+                    else -> null
+                }
+                if (message != null) Text(message, color = TextMuted)
+            }
+        }
+        items(shown, key = { it.magnet }) { release ->
+            AppButton(onClick = { open(release) }, modifier =
+                if (release.magnet == target) Modifier.focusRequester(returnFocus) else Modifier
+            ) {
+                Column {
+                    Text(release.title, maxLines = 2)
+                    Text(release.summary, style = MaterialTheme.typography.bodySmall, color = TextMuted)
                 }
             }
         }

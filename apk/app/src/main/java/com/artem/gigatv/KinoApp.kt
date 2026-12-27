@@ -82,7 +82,7 @@ class AppContainer(context: Context) {
     val playlists = PlaylistRepository(settings)
     val favorites = FavoritesRepository(context)
     val torrserve = TorrServeRepository(settings)
-    val jacred = JacredRepository(settings)
+    val jacred = JacredRepository(settings.jacredUrl, cacheDirectory = context.cacheDir.resolve("jacred"))
     val history = WatchHistoryRepository(context)
     val searchHistory = SearchHistoryRepository(context)
     val channels = ChannelsRepository(context)

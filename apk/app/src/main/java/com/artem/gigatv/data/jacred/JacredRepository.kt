@@ -1,10 +1,13 @@
 package com.artem.gigatv.data.jacred
 
-import com.artem.gigatv.data.SettingsRepository
 import com.artem.gigatv.data.net.awaitParsed
+import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -27,16 +30,17 @@ class JacredRepository(
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .callTimeout(35, TimeUnit.SECONDS)
-        .build()
+        .build(),
+    cacheDirectory: File? = null
 ) {
-    constructor(settings: SettingsRepository) : this(settings.jacredUrl)
-
+    private val cache = cacheDirectory?.let(::JacredCache)
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
     private enum class Api { JACKETT, NATIVE }
     @Volatile private var preferred: Pair<String, Api>? = null
     private class HttpFailure(val code: Int) : Exception(when (code) {
         429 -> "Сервис ограничивает частоту запросов. Повторите поиск позже."
-        401, 403 -> "Сервис требует доступ. Проверьте настройки JacRed."
+        401 -> "JacRed запрашивает авторизацию (HTTP 401)."
+        403 -> "JacRed отказал в доступе (HTTP 403)."
         404 -> "API поиска не найден (HTTP 404). Проверьте адрес JacRed."
         else -> "HTTP $code"
     })
@@ -75,29 +79,55 @@ class JacredRepository(
         return result
     }
 
-    /**
-     * Ищет раздачи по названию и отсеивает заведомо чужие: сериалы для фильма
-     * и наоборот, а для фильмов — ещё и другой год. Сортировка по числу сидов.
-     */
+    data class Results(
+        val releases: List<JacredTorrent>,
+        val saved: Boolean = false,
+        val error: String? = null
+    )
+
+    /** Возврат из плеера восстанавливает список без запроса. Обновление всегда проверяет сервер. */
     suspend fun search(
-        title: String,
-        year: String,
-        series: Boolean
-    ): Result<List<JacredTorrent>> = withContext(Dispatchers.IO) {
-        if (title.isBlank()) return@withContext Result.success(emptyList())
-        runCatching {
-            val all = fetchCompatible(baseUrl(), title)
-            val wantYear = year.take(4).toIntOrNull()
-            all.asSequence()
-                .filter { it.magnet.isNotBlank() }
-                .filter { it.matchesCategory(series) }
-                // У сериала год раздачи — это год сезона, он законно не совпадает.
-                .filter { series || wantYear == null || it.relased == 0 || it.relased == wantYear }
-                // JacRed отдаёт дубли одной раздачи; одинаковый magnet — это ещё и
-                // повторяющийся ключ в LazyColumn, что роняет отрисовку.
-                .distinctBy { it.magnet }
-                .sortedByDescending { it.sid }
-                .toList()
-        }.onFailure { if (it is CancellationException) throw it }
+        title: String, year: String, series: Boolean, preferSaved: Boolean = false
+    ): Results = withContext(Dispatchers.IO) {
+        if (title.isBlank()) return@withContext Results(emptyList())
+        val query = try {
+            JacredQuery(baseUrl(), title.trim(), year.trim(), series)
+        } catch (_: IOException) {
+            return@withContext Results(emptyList(), error = "Не удалось прочитать настройки JacRed.")
+        }
+        if (preferSaved) cache?.read(query)?.let { return@withContext Results(it, saved = true) }
+        val error = try {
+            val releases = fetchReleases(query)
+            currentCoroutineContext().ensureActive()
+            if (releases.isNotEmpty()) {
+                cache?.write(query, releases)
+                return@withContext Results(releases)
+            }
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            when (e) {
+                is HttpFailure -> e.message
+                is IOException -> "Не удаётся связаться с JacRed."
+                else -> "Не удалось получить список раздач JacRed."
+            }
+        }
+        val saved = if (preferSaved) null else cache?.read(query)
+        Results(saved.orEmpty(), saved = saved != null, error = error)
+    }
+
+    private suspend fun fetchReleases(query: JacredQuery): List<JacredTorrent> {
+        val all = fetchCompatible(query.server, query.title)
+        val wantYear = query.year.take(4).toIntOrNull()
+        return all.asSequence()
+            .filter { it.magnet.isNotBlank() }
+            .filter { it.matchesCategory(query.series) }
+            // У сериала год раздачи — это год сезона, он законно не совпадает.
+            .filter { query.series || wantYear == null || it.relased == 0 || it.relased == wantYear }
+            // JacRed отдаёт дубли одной раздачи; повторяющийся ключ роняет LazyColumn.
+            .distinctBy { it.magnet }
+            .sortedByDescending { it.sid }
+            .toList()
     }
 }
