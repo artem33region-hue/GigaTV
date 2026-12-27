@@ -1,5 +1,6 @@
 package com.artem.gigatv.data.jacred
 
+import com.artem.gigatv.APP_USER_AGENT
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -33,6 +34,7 @@ class JacredRepositoryTest {
             assertEquals(40, movie.sid)
             assertEquals("1 GB", movie.sizeName)
             val request = server.takeRequest(1, TimeUnit.SECONDS)!!
+            assertEquals(APP_USER_AGENT, request.getHeader("User-Agent"))
             assertEquals("/api/v2.0/indexers/all/results", request.requestUrl!!.encodedPath)
             assertEquals("Film & sequel", request.requestUrl!!.queryParameter("Query"))
         }
@@ -50,7 +52,11 @@ class JacredRepositoryTest {
             assertNull(empty.error)
             assertTrue(empty.releases.isEmpty())
             assertTrue(server.takeRequest(1, TimeUnit.SECONDS)!!.path!!.startsWith("/api/v2.0/"))
-            repeat(2) { assertTrue(server.takeRequest(1, TimeUnit.SECONDS)!!.path!!.startsWith("/api/v1.0/torrents?")) }
+            repeat(2) {
+                val request = server.takeRequest(1, TimeUnit.SECONDS)!!
+                assertTrue(request.path!!.startsWith("/api/v1.0/torrents?"))
+                assertEquals(APP_USER_AGENT, request.getHeader("User-Agent"))
+            }
         }
     }
 

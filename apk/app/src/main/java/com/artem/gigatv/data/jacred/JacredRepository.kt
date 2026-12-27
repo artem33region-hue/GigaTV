@@ -1,5 +1,6 @@
 package com.artem.gigatv.data.jacred
 
+import com.artem.gigatv.APP_USER_AGENT
 import com.artem.gigatv.data.net.awaitParsed
 import java.io.File
 import java.io.IOException
@@ -54,7 +55,9 @@ class JacredRepository(
             .addQueryParameter(if (api == Api.JACKETT) "Query" else "search", title.trim())
             .apply { if (api == Api.NATIVE) addQueryParameter("exact", "true") }
             .build()
-        val body = client.newCall(Request.Builder().url(url).build()).awaitParsed { response ->
+        // Сервер поиска может отклонять стандартный User-Agent OkHttp с HTTP 403.
+        val request = Request.Builder().url(url).header("User-Agent", APP_USER_AGENT).build()
+        val body = client.newCall(request).awaitParsed { response ->
             if (!response.isSuccessful) throw HttpFailure(response.code)
             response.body?.string().orEmpty()
         }
