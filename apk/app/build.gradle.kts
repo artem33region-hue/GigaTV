@@ -27,8 +27,8 @@ android {
         applicationId = "com.artem.gigatv"
         minSdk = 24
         targetSdk = 34
-        versionCode = 22
-        versionName = "0.4.17"
+        versionCode = 23
+        versionName = "0.4.18"
         buildConfigField("String", "TMDB_API_KEY", "\"$tmdbApiKey\"")
         buildConfigField("String", "DEFAULT_UPDATE_URL", "\"$defaultUpdateUrl\"")
     }

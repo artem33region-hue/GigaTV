@@ -31,11 +31,11 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -47,7 +47,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
@@ -80,6 +82,14 @@ fun PlayerScreen(url: String, title: String, poster: String? = null, onBack: () 
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
     var localStream by remember(url) { mutableStateOf(false) }
     var preparing by remember { mutableStateOf(false) }
+    val recovery = remember(url) { PlaybackRecovery() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val mediaItem = remember(url, title) {
+        MediaItem.Builder()
+            .setUri(url)
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
+            .build()
+    }
     val scope = rememberCoroutineScope()
     val retryFocus = remember { FocusRequester() }
     LaunchedEffect(error) {
@@ -88,8 +98,8 @@ fun PlayerScreen(url: String, title: String, poster: String? = null, onBack: () 
             retryFocus.requestFocus()
         }
     }
-    LaunchedEffect(showSettings, playerView) {
-        if (!showSettings) playerView?.requestFocus()
+    LaunchedEffect(showSettings, playerView, error) {
+        if (!showSettings && error == null) playerView?.requestFocus()
     }
     BackHandler {
         if (showSettings) showSettings = false else onBack()
@@ -114,7 +124,7 @@ fun PlayerScreen(url: String, title: String, poster: String? = null, onBack: () 
 
             override fun getMinimumLoadableRetryCount(dataType: Int): Int = 6
         }
-        ExoPlayer.Builder(context)
+        ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory))
                     .setLoadErrorHandlingPolicy(retryPolicy)
@@ -140,51 +150,7 @@ fun PlayerScreen(url: String, title: String, poster: String? = null, onBack: () 
                 // буферизация рвётся при засыпании. try-catch на случай, если
                 // разрешение WAKE_LOCK почему-то не выдано — плеер важнее.
                 runCatching { setWakeMode(C.WAKE_MODE_NETWORK) }
-                setMediaItem(
-                    MediaItem.Builder()
-                        .setUri(url)
-                        .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
-                        .build()
-                )
-                addListener(object : Player.Listener {
-                    override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo,
-                        newPosition: Player.PositionInfo, reason: Int) {
-                        if (reason == Player.DISCONTINUITY_REASON_SEEK) {
-                            container.diag.note("перемотка на ${newPosition.positionMs / 1000} с")
-                        }
-                    }
-
-                    override fun onPlayerError(e: PlaybackException) {
-                        error = if (localStream && e.errorCode in setOf(
-                            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-                            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)) {
-                            "Нет соединения с TorrServe. Повторите попытку — локальный сервер будет запущен заново."
-                        } else "Ошибка воспроизведения: ${e.errorCodeName}"
-                        // Текст на экране живёт до выхода из плеера и никуда не
-                        // попадает; в журнале он остаётся с временем и позицией.
-                        container.diag.note(
-                            "ошибка плеера: ${e.errorCodeName} на ${currentPosition / 1000} с"
-                        )
-                    }
-
-                    override fun onTracksChanged(newTracks: Tracks) {
-                        tracks = newTracks
-                    }
-                })
-                playWhenReady = true
             }
-    }
-
-    // HOME/переход ТВ в ожидание останавливают Activity, но композиция жива:
-    // без паузы звук продолжал играть поверх лончера, а WAKE_MODE_NETWORK
-    // качал поток даже в standby. Обратно не возобновляем — предсказуемее.
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) exoPlayer.pause()
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Медиасессия живёт ровно столько же, сколько плеер: система показывает
@@ -236,12 +202,14 @@ fun PlayerScreen(url: String, title: String, poster: String? = null, onBack: () 
         return runCatching { context.startActivity(intent); true }.getOrDefault(false)
     }
 
-    suspend fun preparePlayback(position: Long) {
+    suspend fun preparePlayback(position: Long, play: Boolean = true) {
         if (preparing) return
         preparing = true
         error = null
         try {
-            exoPlayer.seekTo(position.coerceAtLeast(0))
+            recovery.preparing(position)
+            exoPlayer.setMediaItem(mediaItem, position.coerceAtLeast(0))
+            container.diag.note("подготовка на ${position / 1000} с")
             localStream = container.torrserve.isLocalStream(url)
             val ready = ensureTorrServe(localStream,
                 probe = { withTimeoutOrNull(2_000) { container.torrserve.echo() } != null },
@@ -258,8 +226,8 @@ fun PlayerScreen(url: String, title: String, poster: String? = null, onBack: () 
             // TorrServe owns a separate task. Do not play behind its window or bypass
             // Android's background-activity restrictions; resume after the user returns.
             lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+            exoPlayer.playWhenReady = play
             exoPlayer.prepare()
-            exoPlayer.playWhenReady = true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -270,21 +238,80 @@ fun PlayerScreen(url: String, title: String, poster: String? = null, onBack: () 
         }
     }
 
-    // Set the saved position before preparing, including a freshly restarted TorrServe.
-    LaunchedEffect(url) {
-        val saved = container.history.positionFor(url)
-        preparePlayback(saved)
-    }
+    DisposableEffect(lifecycleOwner, exoPlayer, url) {
+        val listener = object : Player.Listener {
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    recovery.onUserSeek()
+                    container.diag.note("перемотка на ${newPosition.positionMs / 1000} с")
+                }
+            }
 
-    DisposableEffect(lifecycleOwner, url) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_START && error != null && localStream && !preparing) {
+            override fun onTracksChanged(newTracks: Tracks) { tracks = newTracks }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) recovery.onReady()
+            }
+
+            override fun onPlayerError(e: PlaybackException) {
                 val position = exoPlayer.currentPosition
-                scope.launch { preparePlayback(position) }
+                val cause = generateSequence<Throwable>(e) { it.cause }.take(5).last()
+                val renderer = (e as? ExoPlaybackException)?.rendererName.orEmpty()
+                // Не записываем текст исключения: в нём бывают URL и ключи доступа.
+                container.diag.note("ошибка плеера: ${e.errorCodeName} на ${position / 1000} с " +
+                    "$renderer ${cause.javaClass.simpleName} ${cause.stackTrace.firstOrNull()}")
+                val restart = recovery.recover(e.errorCode, position, exoPlayer.isCurrentMediaItemLive)
+                if (restart != null) {
+                    container.diag.note("перезапуск декодера с ${restart / 1000} с")
+                    // Дождаться завершения перехода Media3 в IDLE после onPlayerError.
+                    scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        preparePlayback(restart, play = exoPlayer.playWhenReady)
+                    }
+                    return
+                }
+                error = when {
+                    isDecoderFailure(e.errorCode) ->
+                        "Не удалось воспроизвести этот фрагмент. Повторите попытку или выберите другую раздачу."
+                    localStream && (e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                        e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT) ->
+                        "Нет соединения с TorrServe. Повторите попытку — локальный сервер будет запущен заново."
+                    else -> "Ошибка воспроизведения: ${e.errorCodeName}"
+                }
+            }
+        }
+        exoPlayer.addListener(listener)
+        var stoppedPosition: Long? = null
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                exoPlayer.pause()
+                // В ожидании ТВ может отозвать аппаратный декодер. Освобождаем
+                // его сами, сохраняя сессию и позицию фильма.
+                if (!preparing && exoPlayer.playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING)) {
+                    stoppedPosition = recovery.positionForRetry(exoPlayer.currentPosition)
+                    exoPlayer.stop()
+                }
+            }
+            if (event == Lifecycle.Event.ON_START && !preparing) {
+                val position = stoppedPosition
+                stoppedPosition = null
+                if (position != null) {
+                    scope.launch { preparePlayback(position, play = false) }
+                } else if (error != null && localStream && !isDecoderFailure(exoPlayer.playerError?.errorCode ?: 0)) {
+                    scope.launch { preparePlayback(recovery.positionForRetry(exoPlayer.currentPosition)) }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            exoPlayer.removeListener(listener)
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(url) {
+        preparePlayback(container.history.positionFor(url))
     }
 
     // Периодически сохраняем прогресс во время воспроизведения.
@@ -293,7 +320,7 @@ fun PlayerScreen(url: String, title: String, poster: String? = null, onBack: () 
             delay(5000)
             val d = exoPlayer.duration
             val p = exoPlayer.currentPosition
-            if (exoPlayer.isPlaying && d > 0 && p > 0) {
+            if (exoPlayer.isPlaying && recovery.canSave(p, d)) {
                 container.history.save(url, title, poster, p, d, System.currentTimeMillis())
             }
         }
@@ -305,7 +332,7 @@ fun PlayerScreen(url: String, title: String, poster: String? = null, onBack: () 
             val d = exoPlayer.duration
             val p = exoPlayer.currentPosition
             container.diag.note("плеер закрыт на ${p / 1000} с из ${d / 1000} с")
-            if (d > 0 && p > 0) {
+            if (error == null && exoPlayer.playerError == null && recovery.canSave(p, d)) {
                 // сохраняем финальную позицию в живущем скоупе приложения
                 container.appScope.launch {
                     container.history.save(url, title, poster, p, d, System.currentTimeMillis())
@@ -422,7 +449,7 @@ fun PlayerScreen(url: String, title: String, poster: String? = null, onBack: () 
             ) {
                 Text(it, color = Color.White)
                 AppButton(onClick = {
-                    val position = exoPlayer.currentPosition
+                    val position = recovery.positionForRetry(exoPlayer.currentPosition)
                     scope.launch { preparePlayback(position) }
                 }, enabled = !preparing, modifier = Modifier.focusRequester(retryFocus)) { Text("Повторить") }
                 if (localStream) {
