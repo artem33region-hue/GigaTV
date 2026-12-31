@@ -4,7 +4,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 private val videoId = Regex("[0-9a-f]{32}")
 
-internal enum class LiveSource { SMOTRIM, NTV, RUTUBE }
+internal const val CTC_LIVE_URL = "https://ctc.ru/online/"
+
+internal enum class LiveSource { SMOTRIM, NTV, RUTUBE, CTC }
 
 // Проверяем также дочерние плейлисты, сегменты и ключи из HLS.
 internal fun LiveSource.acceptsUrl(url: String): Boolean {
@@ -14,25 +16,31 @@ internal fun LiveSource.acceptsUrl(url: String): Boolean {
         LiveSource.SMOTRIM -> uri.host == "live.smotrim.ru"
         LiveSource.NTV -> uri.host == "cdn.ntv.ru"
         LiveSource.RUTUBE -> uri.host.endsWith(".rutube.ru") || uri.host.endsWith(".rtbcdn.ru")
+        LiveSource.CTC -> uri.host == "ctc.ru" && uri.encodedPath in listOf("/online/", "/online") &&
+            uri.query == null
     }
 }
 
 internal data class TvChannel(
     val name: String,
-    val rutubeId: String,
-    val logoUrl: String,
+    val id: String,
+    val logoUrl: String?,
     val website: String? = null,
     val smotrimId: Int? = null,
     val sources: List<LiveSource> = if (smotrimId != null) listOf(LiveSource.SMOTRIM, LiveSource.RUTUBE)
         else listOf(LiveSource.RUTUBE)
 ) {
     init {
-        require(videoId.matches(rutubeId))
         require(sources.isNotEmpty())
         require(LiveSource.SMOTRIM !in sources || smotrimId != null)
+        if (LiveSource.CTC in sources) {
+            require(id == "ctc" && sources == listOf(LiveSource.CTC) && website == CTC_LIVE_URL)
+        } else {
+            require(videoId.matches(id))
+        }
     }
 
-    val pageUrl: String get() = website ?: "https://rutube.ru/live/video/$rutubeId/"
+    val pageUrl: String get() = website ?: "https://rutube.ru/live/video/$id/"
 }
 
 // Одна сетка и один порядок переключения для всех встроенных эфиров.
@@ -55,6 +63,7 @@ internal val liveChannels = listOf(
     TvChannel("ТНТ", "546602986e6a424d74d594876ddb3f04",
         "https://pic.rtbcdn.ru/user/7b/0e/7b0eff0bb0664dd72c544191a27bc615.jpg",
         "https://tnt-online.ru/live"),
+    TvChannel("СТС", "ctc", logoUrl = null, website = CTC_LIVE_URL, sources = listOf(LiveSource.CTC)),
     TvChannel("Пятница!", "9f87a9a0cecbe773be6fddcbd93585ac",
         "https://pic.rtbcdn.ru/userchannel/2026-12-22/b1/de/b1def3d78725483853f5a5515f784d69.jpg"),
     TvChannel("ТВ-3", "7bf12d9c050f9a7ef3728db5730432ae",

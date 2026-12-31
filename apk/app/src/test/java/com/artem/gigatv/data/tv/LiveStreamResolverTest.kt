@@ -21,7 +21,7 @@ class LiveStreamResolverTest {
         "data":{"id":1,"isEnabledToEmbed":true,"streams":{"m3u8":"$smotrimUrl"}}
     }"""
     private val rutube = """{
-        "video_id":"${channel.rutubeId}","stream_type":"broadcast","has_video":true,
+        "video_id":"${channel.id}","stream_type":"broadcast","has_video":true,
         "acl_access":{"allowed":true},"drm_token":null,"limits":[],
         "live_streams":{"hls":[
             {"is_video":false,"is_audio":true,"url":"https://bl.rutube.ru/audio.m3u8"},
@@ -65,7 +65,7 @@ class LiveStreamResolverTest {
 
     @Test fun declaresEmbeddingContextAndSkipsAudioOnlyStreams() {
         assertEquals(rutubeUrl, resolve(rutube))
-        assertEquals("https://rutube.ru/api/play/options/${channel.rutubeId}/" +
+        assertEquals("https://rutube.ru/api/play/options/${channel.id}/" +
             "?referer=https%3A%2F%2Fappassets.androidplatform.net%2F", requests.single().url.toString())
     }
 
@@ -82,7 +82,7 @@ class LiveStreamResolverTest {
 
     @Test fun rejectsWrongChannelMissingTracksUnsafeUrlsAndOversizedUnknownLength() {
         for (invalid in listOf(
-            rutube.replace(channel.rutubeId, "0".repeat(32)),
+            rutube.replace(channel.id, "0".repeat(32)),
             rutube.replace("broadcast", "vod"), rutube.replace("\"has_video\":true", "\"has_video\":false"),
             rutube.replace("\"is_video\":true", "\"is_video\":false"),
             rutube.replace("\"is_audio\":true", "\"is_audio\":false"),
@@ -90,6 +90,16 @@ class LiveStreamResolverTest {
             rutube.replace(rutubeUrl, "https://bl.rutube.ru/page.html"),
             rutube + " ".repeat(1024 * 1024), "not json"
         )) assertFalse(assertThrows(IOException::class.java) { resolve(invalid) } is LiveAccessDenied)
+    }
+
+    @Test fun ctcNeverRequestsRutubeOrTreatsTheWebsiteAsAnHlsPlaylist() {
+        val ctc = liveChannels.single { it.id == "ctc" }
+        for (source in LiveSource.entries) {
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { LiveStreamResolver.resolve(ctc, source, client) }
+            }
+        }
+        assertTrue(requests.isEmpty())
     }
 
     @Test fun ntvUsesItsOwnPlaylistAndRejectsUnlistedSources() {

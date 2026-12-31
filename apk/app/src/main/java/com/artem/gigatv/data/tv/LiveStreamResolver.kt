@@ -28,6 +28,7 @@ internal object LiveStreamResolver {
     internal suspend fun resolve(channel: TvChannel, source: LiveSource, calls: Call.Factory): String {
         require(source in channel.sources)
         return when (source) {
+            LiveSource.CTC -> throw IllegalArgumentException("СТС использует веб-плеер телеканала")
             LiveSource.NTV -> "https://cdn.ntv.ru/ntv0_hd/index.m3u8".takeIf { source.acceptsUrl(it) }
             LiveSource.SMOTRIM -> {
                 val id = requireNotNull(channel.smotrimId)
@@ -41,7 +42,7 @@ internal object LiveStreamResolver {
                 (data["streams"] as? JsonObject)?.playlist("m3u8", source)
             }
             LiveSource.RUTUBE -> {
-                val id = channel.rutubeId
+                val id = channel.id
                 // Без адреса страницы сервис вернёт права для своего сайта вместо встраивания.
                 val root = calls.fetch("https://rutube.ru/api/play/options/$id/" +
                     "?referer=https%3A%2F%2Fappassets.androidplatform.net%2F")

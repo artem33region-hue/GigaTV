@@ -63,7 +63,7 @@ private fun Context.tryOpen(url: String, target: String? = null): Boolean {
 
 internal fun Context.openTvPage(channel: TvChannel) {
     if (channel.website == null) {
-        val link = "rutube://rutube.ru/live/video/${channel.rutubeId}/"
+        val link = "rutube://rutube.ru/live/video/${channel.id}/"
         if (tryOpen(link, "ru.rutube.app.tv") || tryOpen(link, "ru.rutube.app")) return
     }
     if (!tryOpen(channel.pageUrl)) {
@@ -75,7 +75,7 @@ internal fun Context.openTvPage(channel: TvChannel) {
 internal fun TvChannelsScreen(lastChannel: String?, onPlay: (String) -> Unit) {
     val focus = remember { FocusRequester() }
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val selected = liveChannels.firstOrNull { it.rutubeId == lastChannel } ?: liveChannels.first()
+    val selected = liveChannels.firstOrNull { it.id == lastChannel } ?: liveChannels.first()
     LaunchedEffect(lifecycle) {
         if (lifecycle == Lifecycle.State.RESUMED) {
             withFrameNanos { }
@@ -94,7 +94,7 @@ internal fun TvChannelsScreen(lastChannel: String?, onPlay: (String) -> Unit) {
             Spacer(Modifier.width(7.dp))
             Text("Прямой эфир", style = MaterialTheme.typography.labelLarge)
         }
-        ChannelGrid(liveChannels, selected, focus) { channel -> onPlay(channel.rutubeId) }
+        ChannelGrid(liveChannels, selected, focus) { channel -> onPlay(channel.id) }
     }
 }
 
@@ -139,13 +139,17 @@ private fun ChannelTile(channel: TvChannel, modifier: Modifier, onClick: () -> U
     ) {
         Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))
             .background(Color(0xFF303F61)), contentAlignment = Alignment.Center) {
-            if (!loaded) {
-                Text(channel.name.take(2).uppercase(), color = Color.White,
-                    fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            if (channel.logoUrl == null) {
+                Text(channel.name, color = Color(0xFFFFCF34), fontSize = 18.sp, fontWeight = FontWeight.Black)
+            } else {
+                if (!loaded) {
+                    Text(channel.name.take(2).uppercase(), color = Color.White,
+                        fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                }
+                AsyncImage(model = channel.logoUrl, contentDescription = null,
+                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
+                    onSuccess = { loaded = true }, onError = { loaded = false })
             }
-            AsyncImage(model = channel.logoUrl, contentDescription = null,
-                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
-                onSuccess = { loaded = true }, onError = { loaded = false })
         }
         Text(channel.name, color = if (focused) CardDark else Color.White, maxLines = 1,
             overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, fontSize = 13.sp,

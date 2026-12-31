@@ -5,6 +5,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LivePlaybackTest {
+    @Test fun ctcWaitsForVideoWhenWebViewSupportsIt() {
+        assertTrue(ctcCanShow("\"playing\"", watchVideo = true))
+        assertFalse(ctcCanShow("\"fitted\"", watchVideo = true))
+        assertTrue(ctcCanShow("\"fitted\"", watchVideo = false))
+        for (result in listOf(null, "false", "null", "\"error\"")) {
+            assertFalse(ctcCanShow(result, watchVideo = true))
+            assertFalse(ctcCanShow(result, watchVideo = false))
+        }
+    }
+
+    @Test fun ctcStopsOnlyOnDocumentFailuresAndHasNoFallback() {
+        assertTrue(ctcDocument(true, "https://ctc.ru/online/"))
+        assertTrue(ctcDocument(false, "https://player.mediavitrina.ru/ctc/ctcmedia_web/player.html?param=1"))
+        for (url in listOf("https://ctc.ru/favicon.ico", "https://ctc.ru/online/",
+            "https://player.mediavitrina.ru/ctc/logo.png", "https://other.org/ctc/ctcmedia_web/player.html",
+            "https://player.mediavitrina.ru/other/ctcmedia_web/player.html", "about:blank")) {
+            assertFalse(url, ctcDocument(false, url))
+        }
+        for (failure in LiveFailure.entries) {
+            assertNull(LiveAttempt(LiveSource.CTC).next(listOf(LiveSource.CTC), failure))
+        }
+    }
+
     @Test fun channelGridAndPlaybackKeepTheSameRailUnlessFullscreenIsRequested() {
         val grid = railSelection("tv", topLevel = true, liveFullscreen = false)
         assertEquals("tv", grid)

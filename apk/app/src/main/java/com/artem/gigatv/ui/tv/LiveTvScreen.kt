@@ -24,6 +24,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.artem.gigatv.appContainer
 import com.artem.gigatv.data.remote.LiveRemoteControls
+import com.artem.gigatv.data.tv.LiveSource
 import com.artem.gigatv.data.tv.TvChannel
 import com.artem.gigatv.data.tv.adjacentChannel
 import com.artem.gigatv.data.tv.liveChannels
@@ -39,8 +40,8 @@ internal fun LiveTvScreen(
     onChannelChange: (TvChannel) -> Unit,
     onBack: () -> Unit
 ) {
-    var selectedId by rememberSaveable(initial.rutubeId) { mutableStateOf(initial.rutubeId) }
-    val channel = liveChannels.firstOrNull { it.rutubeId == selectedId } ?: initial
+    var selectedId by rememberSaveable(initial.id) { mutableStateOf(initial.id) }
+    val channel = liveChannels.firstOrNull { it.id == selectedId } ?: initial
     val owner = LocalLifecycleOwner.current
     val lifecycle by owner.lifecycle.currentStateAsState()
     var paused by rememberSaveable(selectedId) { mutableStateOf(false) }
@@ -61,10 +62,10 @@ internal fun LiveTvScreen(
             toggleFullscreen = toggleFullscreen,
             switch = { step ->
                 val next = adjacentChannel(channel, step)
-                selectedId = next.rutubeId
+                selectedId = next.id
                 onChannelChange(next)
             },
-            back = onBack
+            back = { if (selectedId == channel.id) onBack() }
         )
     }
 }
@@ -85,12 +86,13 @@ private fun ChannelPlayback(
     var showHeader by remember { mutableStateOf(true) }
     var phase by remember { mutableStateOf(LivePhase.Connecting) }
     var attempt by remember { mutableStateOf(LiveAttempt(channel.sources.first())) }
+    val web = attempt.source == LiveSource.CTC
     var failure by remember { mutableStateOf<LiveFailure?>(null) }
     var started by remember { mutableStateOf(!paused) }
     var resumeId by remember { mutableIntStateOf(0) }
     val failed = failure != null
     val controls = failed || options
-    val playing = phase == LivePhase.Playing && !paused && !failed
+    val playing = (phase == LivePhase.Playing || phase == LivePhase.WebPlayer) && !paused && !failed
     fun playback(play: Boolean) {
         if (failed) {
             if (!play) return
@@ -151,7 +153,16 @@ private fun ChannelPlayback(
         if (native.action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) action()
         true
     }) {
-        if (!failed && started) {
+        if (web) {
+            if (!paused) {
+                key(resumeId) {
+                    CtcPlayer(
+                        onReady = { phase = LivePhase.WebPlayer },
+                        onUnavailable = back
+                    )
+                }
+            }
+        } else if (!failed && started) {
             key(attempt, resumeId) {
                 val active = attempt
                 val sessionId = resumeId
@@ -177,7 +188,7 @@ private fun ChannelPlayback(
         }
         if (!controls) {
             Box(Modifier.fillMaxSize().focusRequester(focus).focusable())
-            if (showHeader || !playing) {
+            if (paused || (!web && (showHeader || !playing))) {
                 Column(Modifier.align(Alignment.TopStart).padding(24.dp)
                     .background(SurfaceDark.copy(alpha = .9f), RoundedCornerShape(12.dp))
                     .padding(horizontal = 18.dp, vertical = 12.dp)) {

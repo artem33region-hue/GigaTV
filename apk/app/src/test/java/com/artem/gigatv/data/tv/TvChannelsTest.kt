@@ -7,11 +7,11 @@ import org.junit.Test
 class TvChannelsTest {
     @Test fun eachChannelHasAUniqueNameAndAnHttpsPage() {
         assertEquals(liveChannels.size, liveChannels.distinctBy { it.name }.size)
-        assertEquals(liveChannels.size, liveChannels.distinctBy { it.rutubeId }.size)
+        assertEquals(liveChannels.size, liveChannels.distinctBy { it.id }.size)
         assertTrue(liveChannels.any { it.name == "Россия 1" })
         assertTrue(liveChannels.any { it.name == "НТВ" })
         for (channel in liveChannels) {
-            for (url in listOf(channel.pageUrl, channel.logoUrl)) {
+            for (url in listOfNotNull(channel.pageUrl, channel.logoUrl)) {
                 val uri = URI(url)
                 assertEquals("https", uri.scheme)
                 assertNotNull(uri.host)
@@ -50,10 +50,28 @@ class TvChannelsTest {
         assertFalse(LiveSource.SMOTRIM.acceptsUrl("https://cdn.ntv.ru/live"))
     }
 
-    @Test fun onlyValidVideoIdsCanBeUsedForChannelNavigation() {
+    @Test fun ctcUsesOnlyTheBroadcastersPageInTheSameChannelList() {
+        val ctc = liveChannels.single { it.name == "СТС" }
+        assertEquals("ctc", ctc.id)
+        assertEquals("https://ctc.ru/online/", ctc.pageUrl)
+        assertEquals(listOf(LiveSource.CTC), ctc.sources)
+        assertTrue(LiveSource.CTC.acceptsUrl(ctc.pageUrl))
+        assertThrows(IllegalArgumentException::class.java) { ctc.copy(website = null) }
+        assertThrows(IllegalArgumentException::class.java) { ctc.copy(website = "https://example.org/") }
+        assertThrows(IllegalArgumentException::class.java) {
+            ctc.copy(sources = listOf(LiveSource.CTC, LiveSource.RUTUBE))
+        }
+        for (url in listOf("https://ctc.ru/", "https://ctc.ru.evil.org/online/",
+            "https://ctc.ru@other.org/online/", "http://ctc.ru/online/", "https://ctc.ru:444/online/",
+            "file:///online/", "https://ctc.ru/online/?next=example.org")) {
+            assertFalse(url, LiveSource.CTC.acceptsUrl(url))
+        }
+    }
+
+    @Test fun onlyValidIdsCanBeUsedForChannelNavigation() {
         val original = liveChannels.first()
-        for (bad in listOf("", "https://example.org", "abc", "';alert(1)//", "0".repeat(33))) {
-            assertThrows(IllegalArgumentException::class.java) { original.copy(rutubeId = bad) }
+        for (bad in listOf("", "ctc", "https://example.org", "abc", "';alert(1)//", "0".repeat(33))) {
+            assertThrows(IllegalArgumentException::class.java) { original.copy(id = bad) }
         }
     }
 

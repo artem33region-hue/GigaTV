@@ -470,7 +470,7 @@ fun AppNav(
                 popExitTransition = { ExitTransition.None }
             ) { entry ->
                 val id = entry.arguments?.getString("id")
-                val channel = liveChannels.firstOrNull { it.rutubeId == id }
+                val channel = liveChannels.firstOrNull { it.id == id }
                 if (channel == null) {
                     LaunchedEffect(entry) { nav.popBackStack() }
                 } else {
@@ -478,7 +478,7 @@ fun AppNav(
                         initial = channel,
                         fullscreen = liveFullscreen,
                         toggleFullscreen = { liveFullscreen = !liveFullscreen },
-                        onChannelChange = { lastChannel = it.rutubeId },
+                        onChannelChange = { lastChannel = it.id },
                         onBack = {
                             if (nav.currentBackStackEntry == entry) nav.popBackStack()
                         }
