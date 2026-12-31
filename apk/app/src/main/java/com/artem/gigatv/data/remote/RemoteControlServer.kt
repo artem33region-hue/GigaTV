@@ -16,6 +16,10 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
+fun interface RemoteCommandTarget {
+    fun handle(text: String)
+}
+
 /**
  * WebSocket-сервер для приложения-пульта на телефоне.
  *
@@ -42,7 +46,7 @@ class RemoteControlServer(val access: RemoteAccess, port: Int = PORT) : NanoWSD(
 
     /** Мост к плееру; есть только пока открыт экран воспроизведения. */
     @Volatile
-    var playerSession: RemoteSession? = null
+    var playerSession: RemoteCommandTarget? = null
 
     @Volatile
     private var lastState: String = """{"active":false}"""

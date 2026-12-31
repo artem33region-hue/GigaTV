@@ -33,6 +33,7 @@ data class RemoteState(
     val subsOff: Boolean = true,
     val quality: List<TrackDto> = emptyList(),
     val qualityAuto: Boolean = true,
+    val live: Boolean = false,
 )
 
 @Serializable

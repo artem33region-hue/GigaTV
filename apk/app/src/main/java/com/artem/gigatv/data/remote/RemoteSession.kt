@@ -26,7 +26,7 @@ class RemoteSession(
     private val getResize: () -> Int,
     private val setResize: (Int) -> Unit,
     private val broadcast: (String) -> Unit,
-) {
+) : RemoteCommandTarget {
     private val main = Handler(Looper.getMainLooper())
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -40,7 +40,7 @@ class RemoteSession(
         closed = true
     }
 
-    fun handle(text: String) {
+    override fun handle(text: String) {
         val cmd = runCatching { json.decodeFromString(RemoteCommand.serializer(), text) }.getOrNull() ?: return
         main.post {
             if (closed) return@post

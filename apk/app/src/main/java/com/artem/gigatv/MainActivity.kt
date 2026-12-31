@@ -9,6 +9,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +20,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,6 +52,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -70,6 +75,10 @@ import com.artem.gigatv.data.DeepLink
 import com.artem.gigatv.data.PlayRequest
 import com.artem.gigatv.data.catalog.CatalogMovie
 import com.artem.gigatv.data.playlist.PlaylistItem
+import com.artem.gigatv.data.tv.liveChannels
+import com.artem.gigatv.ui.tv.LiveTvScreen
+import com.artem.gigatv.ui.tv.TvChannelsScreen
+import com.artem.gigatv.ui.tv.TvIcon
 import com.artem.gigatv.ui.categories.CategoriesScreen
 import com.artem.gigatv.ui.details.CatalogDetailsScreen
 import com.artem.gigatv.ui.details.LocalDetailsScreen
@@ -170,6 +179,7 @@ private val MENU = listOf(
     MenuEntry("home", "Главная", Icons.Default.Home),
     MenuEntry("search", "Поиск", Icons.Default.Search),
     MenuEntry("categories", "Категории", Icons.AutoMirrored.Filled.List),
+    MenuEntry("tv", "TV каналы", TvIcon),
     MenuEntry("favorites", "Избранное", Icons.Default.Favorite),
     MenuEntry("torrents", "Торренты", Icons.Default.Share),
     MenuEntry("sources", "Источники", Icons.Default.PlayArrow),
@@ -311,6 +321,7 @@ fun AppNav(
     var contentHasFocus by remember { mutableStateOf(false) }
     var focusTransfer by remember { mutableStateOf(false) }
     var menuSelection by remember { mutableStateOf(0) }
+    var lastChannel by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Во время анимации в NavHost есть и старый экран. Его фокус исчезает
     // при удалении экрана, и тогда Android TV снова раскрывает меню.
@@ -360,27 +371,28 @@ fun AppNav(
                         runCatching { currentEntryFocus.requestFocus() }
                     }
                 }
-                Column(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        // Без непрозрачного фона контент просвечивает сквозь меню.
-                        .background(MaterialTheme.colorScheme.surface)
-                        .padding(vertical = 24.dp, horizontal = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
-                ) {
-                    MENU.forEach { entry ->
-                        val isCurrent = route == entry.route
-                        MenuRow(
-                            entry = entry,
-                            expanded = drawerValue == DrawerValue.Open,
-                            selected = isCurrent,
-                            modifier = if (isCurrent) {
-                                Modifier.focusRequester(currentEntryFocus)
-                            } else {
-                                Modifier
-                            },
-                            onClick = { goTo(entry.route) }
-                        )
+                BoxWithConstraints(Modifier.fillMaxHeight().background(MaterialTheme.colorScheme.surface)) {
+                    Column(
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .heightIn(min = maxHeight)
+                            .padding(vertical = 24.dp, horizontal = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+                    ) {
+                        MENU.forEach { entry ->
+                            val isCurrent = route == entry.route
+                            MenuRow(
+                                entry = entry,
+                                expanded = drawerValue == DrawerValue.Open,
+                                selected = isCurrent,
+                                modifier = if (isCurrent) {
+                                    Modifier.focusRequester(currentEntryFocus)
+                                } else {
+                                    Modifier
+                                },
+                                onClick = { goTo(entry.route) }
+                            )
+                        }
                     }
                 }
             }
@@ -418,6 +430,25 @@ fun AppNav(
                 CategoriesScreen(
                     onOpenMovie = { m: CatalogMovie -> nav.openMovie(m.source, m.id, m.isSeries) }
                 )
+            }
+            composable("tv") {
+                TvChannelsScreen(lastChannel, onPlay = { id ->
+                    nav.navigate("live/$id") { launchSingleTop = true }
+                })
+            }
+            composable("live/{id}") { entry ->
+                val id = entry.arguments?.getString("id")
+                val channel = liveChannels.firstOrNull { it.rutubeId == id }
+                if (channel == null) {
+                    LaunchedEffect(entry) { nav.popBackStack() }
+                } else {
+                    LiveTvScreen(channel, onBack = { current ->
+                        if (nav.currentBackStackEntry == entry) {
+                            lastChannel = current.rutubeId
+                            nav.popBackStack()
+                        }
+                    })
+                }
             }
             composable("favorites") {
                 FavoritesScreen(

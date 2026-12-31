@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -150,6 +151,7 @@ fun RemoteApp() {
                     "Запустите видео — управление появится здесь."
             )
 
+            s.live -> LiveControls(s, client::send)
             else -> PlayerControls(s) { client.send(it) }
         }
     }
@@ -179,6 +181,31 @@ private fun ConnectPanel(
             modifier = Modifier.weight(1f)
         )
         Button(onClick = { onConnect(manual.trim()) }) { Text("Подключить") }
+    }
+}
+
+@Composable
+private fun LiveControls(s: RemoteState, send: (RemoteCommand) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Прямой эфир", style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary)
+        Text(s.title ?: "Телеканал", style = MaterialTheme.typography.titleLarge)
+    }
+    Button(
+        onClick = { send(RemoteCommand(if (s.playing) "pause" else "play")) },
+        modifier = Modifier.fillMaxWidth()
+    ) { Text(if (s.playing) "Пауза" else "Смотреть эфир") }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedButton(
+            onClick = { send(RemoteCommand("previous")) },
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+            modifier = Modifier.weight(1f)
+        ) { Text("Предыдущий") }
+        OutlinedButton(
+            onClick = { send(RemoteCommand("next")) },
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+            modifier = Modifier.weight(1f)
+        ) { Text("Следующий") }
     }
 }
 
