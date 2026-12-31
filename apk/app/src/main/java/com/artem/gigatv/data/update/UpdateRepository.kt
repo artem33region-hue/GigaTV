@@ -3,8 +3,6 @@ package com.artem.gigatv.data.update
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
-import android.content.pm.PackageManager
-import android.content.pm.Signature
 import android.os.Build
 import androidx.core.content.FileProvider
 import com.artem.gigatv.BuildConfig
@@ -154,7 +152,8 @@ class UpdateRepository(
         }
 
         val pm = context.packageManager
-        val archive = pm.getPackageArchiveInfo(apk.absolutePath, signatureFlags())
+        val flags = updateSignatureFlags(Build.VERSION.SDK_INT)
+        val archive = pm.getPackageArchiveInfo(apk.absolutePath, flags)
             ?: error("не удалось разобрать APK")
 
         if (archive.packageName != context.packageName) {
@@ -163,10 +162,8 @@ class UpdateRepository(
         val archiveVersion = archive.versionCodeCompat()
         validateUpdateVersion(archiveVersion, BuildConfig.VERSION_CODE.toLong(), info.versionCode.toLong())
 
-        val ours = signaturesOf(pm.getPackageInfo(context.packageName, signatureFlags()))
-        val theirs = signaturesOf(archive)
-        if (ours.isEmpty() || theirs.isEmpty()) error("не удалось прочитать подпись APK")
-        if (ours.intersect(theirs).isEmpty()) error("APK подписан другим ключом")
+        val installed = pm.getPackageInfo(context.packageName, flags)
+        validateUpdateSigners(installed.updateSigners(), archive.updateSigners())
     }
 
     private fun install(apk: File) {
@@ -179,34 +176,8 @@ class UpdateRepository(
     }
 
     @Suppress("DEPRECATION")
-    private fun signatureFlags(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES
-        else PackageManager.GET_SIGNATURES
-
-    @Suppress("DEPRECATION")
-    private fun signaturesOf(pkg: PackageInfo?): Set<String> {
-        pkg ?: return emptySet()
-        val signatures: List<Signature> =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val info = pkg.signingInfo ?: return emptySet()
-                // Берём и текущих подписантов, и историю ротации: какой из двух
-                // списков заполнен, зависит от того, одним ключом подписан пакет
-                // или несколькими, а перепутать их — значит забраковать своё же
-                // обновление.
-                info.apkContentsSigners.orEmpty().toList() +
-                    info.signingCertificateHistory.orEmpty().toList()
-            } else {
-                pkg.signatures.orEmpty().toList()
-            }
-        return signatures.filterNotNull().map { sha256Hex(it.toByteArray()) }.toSet()
-    }
-
-    @Suppress("DEPRECATION")
     private fun PackageInfo.versionCodeCompat(): Long =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) longVersionCode else versionCode.toLong()
-
-    private fun sha256Hex(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(bytes).toHex()
 
     private fun ByteArray.toHex(): String =
         joinToString("") { "%02x".format(it) }

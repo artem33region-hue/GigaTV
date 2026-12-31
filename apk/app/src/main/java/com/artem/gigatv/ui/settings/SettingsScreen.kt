@@ -207,7 +207,7 @@ fun SettingsScreen() {
                                                     updateReport = "Найдена версия $v, запускаем установку…"
                                                 },
                                                 onFailure = { e ->
-                                                    updateReport = "Не удалось скачать: ${e.message}"
+                                                    updateReport = "Не удалось обновить GigaTV: ${e.message}"
                                                 }
                                             )
                                         }
