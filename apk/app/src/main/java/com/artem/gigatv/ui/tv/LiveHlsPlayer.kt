@@ -15,6 +15,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
@@ -41,6 +42,13 @@ private val liveHttp = OkHttpClient.Builder()
     .connectTimeout(8, TimeUnit.SECONDS)
     .readTimeout(10, TimeUnit.SECONDS)
     .build()
+
+internal fun TrackSelectionParameters.forLiveTv(lowQuality: Boolean): TrackSelectionParameters {
+    // «Россия 1» помечает русские субтитры как DEFAULT=YES в HLS.
+    val builder = buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+    if (lowQuality) builder.setMaxVideoSize(1024, 576).setForceLowestBitrate(true)
+    return builder.build()
+}
 
 @OptIn(UnstableApi::class)
 private fun createLivePlayer(context: Context, attempt: LiveAttempt): ExoPlayer {
@@ -172,10 +180,7 @@ internal fun LiveHlsPlayer(
                 exo.addListener(listener)
                 // Не оставляем пользователя со звуком на чёрном экране.
                 exo.volume = 0f
-                if (attempt.lowQuality) {
-                    exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
-                        .setMaxVideoSize(1024, 576).setForceLowestBitrate(true).build()
-                }
+                exo.trackSelectionParameters = exo.trackSelectionParameters.forLiveTv(attempt.lowQuality)
                 exo.setMediaItem(MediaItem.fromUri(stream))
                 player = exo
             } catch (_: RuntimeException) {

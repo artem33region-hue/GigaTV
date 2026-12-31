@@ -1,10 +1,24 @@
 package com.artem.gigatv.ui.tv
 
+import androidx.media3.common.C
+import androidx.media3.common.TrackSelectionParameters
 import com.artem.gigatv.data.tv.LiveSource
 import org.junit.Assert.*
 import org.junit.Test
 
 class LivePlaybackTest {
+    @Test fun liveTvDisablesOnlySubtitlesInBothQualityModes() {
+        val original = TrackSelectionParameters.Builder().setMaxVideoSize(1920, 1080).build()
+        for (lowQuality in listOf(false, true)) {
+            val live = original.forLiveTv(lowQuality)
+            assertEquals(setOf(C.TRACK_TYPE_TEXT), live.disabledTrackTypes)
+            assertEquals(if (lowQuality) 1024 else 1920, live.maxVideoWidth)
+            assertEquals(if (lowQuality) 576 else 1080, live.maxVideoHeight)
+            assertEquals(lowQuality, live.forceLowestBitrate)
+        }
+        assertTrue(original.disabledTrackTypes.isEmpty())
+    }
+
     @Test fun ctcWaitsForVideoWhenWebViewSupportsIt() {
         assertTrue(ctcCanShow("\"playing\"", watchVideo = true))
         assertFalse(ctcCanShow("\"fitted\"", watchVideo = true))
