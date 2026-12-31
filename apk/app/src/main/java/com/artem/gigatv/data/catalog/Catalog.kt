@@ -7,19 +7,15 @@ import com.artem.gigatv.data.tmdb.TmdbMovie
 import com.artem.gigatv.data.tmdb.TmdbRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.channels.ProducerScope
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
+
+typealias CatalogRows = List<Pair<String, List<CatalogMovie>>>
 
 /** Единая карточка фильма/сериала для UI, независимая от источника каталога. */
 @kotlinx.serialization.Serializable
@@ -91,7 +87,7 @@ object Genres {
 }
 
 /**
- * Фасад каталога: выбирает активный источник (Кинопоиск или TMDB) по настройке
+ * Фасад каталога: выбирает активный источник (Cinemeta или TMDB) по настройке
  * пользователя и наличию ключей, отдаёт ряды главного экрана, поиск и детали.
  */
 class CatalogRepository(
@@ -107,22 +103,7 @@ class CatalogRepository(
         const val NONE = "none"
     }
 
-    /**
-     * Почему показан не тот каталог, который ожидался. Раньше при отказе
-     * источника главная просто молча пустела — теперь причина видна.
-     */
-    private val _notice = MutableStateFlow<String?>(null)
-    val notice: StateFlow<String?> = _notice.asStateFlow()
-
-    /**
-     * Cinemeta не требует ключа, поэтому доступен всегда и служит последним
-     * запасным вариантом вместо пустого экрана.
-     */
-    /**
-     * По умолчанию Cinemeta: он без ключа, без лимитов и доступен там, где
-     * api.themoviedb.org заблокирован. TMDB (русские названия) — по явному выбору
-     * и при наличии ключа.
-     */
+    /** TMDB используется по явному выбору и при наличии ключа. */
     val active: StateFlow<String> =
         combine(settings.catalogSource, tmdb.hasKey) { pref, hasTmdb ->
             when {
@@ -137,48 +118,26 @@ class CatalogRepository(
      *  2) затем каждый свежий ряд — как только пришёл его ответ, поэтому один
      *     медленный эндпоинт больше не держит весь экран.
      */
-    fun homeRowsFlow(force: Boolean = false): Flow<List<Pair<String, List<CatalogMovie>>>> =
+    fun homeRowsFlow(force: Boolean = false): Flow<CatalogRows> =
         channelFlow {
-            if (!force) {
-                val cached = withContext(Dispatchers.IO) { cache.read() }
-                if (cached.isNotEmpty()) send(cached)
-            }
-            val fresh = when (active.value) {
-                SRC_TMDB -> {
-                    val rows = tmdb.homeRows(force)
-                        .map { (t, l) -> t to l.map { it.toCatalog() } }
-                        .filter { it.second.isNotEmpty() }
-                    if (rows.isNotEmpty()) {
-                        send(rows)
-                        rows
-                    } else {
-                        // TMDB молчит (сеть/лимит) — тихо падаем на Cinemeta.
-                        streamCinemeta()
-                    }
+            val cached = withContext(Dispatchers.IO) { cache.read() }
+            if (!force && cached.isNotEmpty()) send(cached)
+            if (active.value == SRC_TMDB) {
+                val rows = tmdb.homeRows(force)
+                    .map { (t, l) -> t to l.map { it.toCatalog() } }
+                    .filter { it.second.isNotEmpty() }
+                if (rows.isNotEmpty()) {
+                    send(rows)
+                    withContext(Dispatchers.IO) { cache.write(rows) }
+                    return@channelFlow
                 }
-                else -> streamCinemeta()
             }
-            if (fresh.isNotEmpty()) withContext(Dispatchers.IO) { cache.write(fresh) }
+            val rows = cinemeta.homeRows(cached) {
+                cache.remember(it)
+                send(it)
+            }
+            withContext(Dispatchers.IO) { cache.write(rows) }
         }
-
-    /** Грузит ряды Cinemeta параллельно и шлёт накопленный список после каждого. */
-    private suspend fun ProducerScope<List<Pair<String, List<CatalogMovie>>>>.streamCinemeta():
-        List<Pair<String, List<CatalogMovie>>> = coroutineScope {
-        val specs = cinemeta.homeRowSpecs
-        // Слоты по порядку спеков, чтобы ряды не скакали местами между эмиссиями.
-        val slots = arrayOfNulls<Pair<String, List<CatalogMovie>>>(specs.size)
-        specs.mapIndexed { i, spec ->
-            async {
-                val row = cinemeta.loadRow(spec)
-                if (row.second.isNotEmpty()) {
-                    // asyncs наследуют один диспетчер вызывающего — слоты не гоняются.
-                    slots[i] = row
-                    send(slots.filterNotNull())
-                }
-            }
-        }.awaitAll()
-        slots.filterNotNull()
-    }
 
     suspend fun byGenre(genre: String, page: Int = 1, series: Boolean = false): List<CatalogMovie> =
         when (active.value) {
@@ -202,7 +161,10 @@ class CatalogRepository(
         when (source) {
             SRC_TMDB -> tmdb.details(id, series)?.toCatalog()
                 ?.copy(trailer = tmdb.trailerUrl(id, series), isSeries = series)
-            SRC_CINEMETA -> cinemeta.details(id, series)
+            SRC_CINEMETA -> cinemeta.details(id, series) ?: withContext(Dispatchers.IO) {
+                cache.read().asSequence().flatMap { it.second }
+                    .firstOrNull { it.source == source && it.id == id && it.isSeries == series }
+            }
             else -> null
         }
 }

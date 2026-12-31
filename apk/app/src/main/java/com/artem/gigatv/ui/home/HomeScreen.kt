@@ -28,17 +28,39 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.artem.gigatv.appContainer
 import com.artem.gigatv.data.catalog.CatalogMovie
-import com.artem.gigatv.data.catalog.CatalogRepository
+import com.artem.gigatv.data.catalog.CatalogRows
+import com.artem.gigatv.data.cinemeta.CinemetaHttpFailure
+import com.artem.gigatv.data.cinemeta.EmptyCatalogException
 import com.artem.gigatv.data.favorites.FavoriteItem
 import com.artem.gigatv.data.playlist.PlaylistItem
 import com.artem.gigatv.ui.components.AppButton
 import com.artem.gigatv.ui.components.MovieCard
 import com.artem.gigatv.ui.components.RowTitle
 import com.artem.gigatv.ui.theme.TextMuted
+import java.io.InterruptedIOException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.serialization.SerializationException
 
 /** Горизонтальный отступ рядов; заодно запас, чтобы фокусные карточки не обрезались. */
 private val EDGE = 48.dp
+
+internal fun catalogFailureMessage(error: Throwable): String = when (error) {
+    is UnknownHostException -> "Не удалось найти сервер каталога. Проверьте интернет и настройки DNS."
+    is InterruptedIOException -> "Сервер каталога не ответил вовремя. Повторите попытку позже."
+    is SSLException -> "Ошибка защищённого соединения с каталогом. Проверьте дату и время на телевизоре."
+    is CinemetaHttpFailure -> when (error.status) {
+        401, 403 -> "Сервер каталога отказал в доступе (HTTP ${error.status})."
+        429 -> "Слишком много запросов к каталогу. Повторите попытку позже."
+        else -> "Ошибка сервера каталога (HTTP ${error.status}). Повторите попытку позже."
+    }
+    is EmptyCatalogException -> "Сервер вернул пустой каталог. Повторите попытку позже."
+    is SerializationException -> "Не удалось прочитать ответ сервера каталога. Повторите попытку позже."
+    else -> "Не удалось загрузить каталог. Проверьте подключение телевизора к интернету."
+}
 
 @Composable
 fun HomeScreen(
@@ -55,18 +77,24 @@ fun HomeScreen(
     val favorites by container.favorites.favorites.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
 
-    var catalogRows by remember { mutableStateOf<List<Pair<String, List<CatalogMovie>>>>(emptyList()) }
+    var catalogRows by remember { mutableStateOf<CatalogRows>(emptyList()) }
     var catalogLoading by remember { mutableStateOf(true) }
+    var catalogError by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(activeCatalog, refreshTick) {
         // Ряды приходят по мере готовности: кэш прошлого запуска мгновенно,
         // затем каждый свежий ряд отдельной эмиссией.
-        catalogLoading = catalogRows.isEmpty()
-        container.catalog.homeRowsFlow(force = refreshTick > 0).collect { rows ->
-            catalogRows = rows
-            catalogLoading = false
-        }
+        catalogError = null
+        catalogLoading = true
+        container.catalog.homeRowsFlow(force = refreshTick > 0)
+            .catch { error ->
+                if (error is CancellationException || error !is Exception) throw error
+                val message = catalogFailureMessage(error)
+                container.diag.note("Каталог (${error.javaClass.simpleName}) $message")
+                catalogError = message
+            }
+            .collect { rows -> catalogRows = rows }
         catalogLoading = false
     }
 
@@ -93,7 +121,18 @@ fun HomeScreen(
                 AppButton(onClick = {
                     refreshTick++
                     scope.launch { container.playlists.refresh() }
-                }) { Text("Обновить") }
+                }) { Text(if (catalogError != null) "Повторить" else "Обновить") }
+            }
+        }
+
+        catalogError?.let { message ->
+            item(key = "catalog-error") {
+                Column(Modifier.padding(horizontal = EDGE)) {
+                    Text(message, color = MaterialTheme.colorScheme.onSurface)
+                    if (catalogRows.isNotEmpty()) {
+                        Text("Показан ранее загруженный каталог.", color = TextMuted)
+                    }
+                }
             }
         }
 

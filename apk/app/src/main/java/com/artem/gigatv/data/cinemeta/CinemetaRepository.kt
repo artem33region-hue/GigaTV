@@ -1,23 +1,31 @@
 package com.artem.gigatv.data.cinemeta
 
+import com.artem.gigatv.APP_USER_AGENT
 import com.artem.gigatv.data.catalog.CatalogMovie
 import com.artem.gigatv.data.catalog.CatalogRepository
+import com.artem.gigatv.data.catalog.CatalogRows
 import com.artem.gigatv.data.net.awaitParsed
 import java.io.IOException
-import kotlinx.coroutines.CancellationException
+import java.io.InterruptedIOException
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.SocketException
 import java.net.URLEncoder
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -57,97 +65,131 @@ data class CinemetaItem(
 }
 
 @Serializable
-private data class CatalogResponse(val metas: List<CinemetaItem> = emptyList())
+private data class CatalogResponse(val metas: List<JsonElement>)
 
 @Serializable
 private data class MetaResponse(val meta: CinemetaItem? = null)
 
-/**
- * Cinemeta — каталог Stremio. Работает **без ключа и без лимитов**, поэтому
- * служит запасным источником, когда ключи Кинопоиска или TMDB не заданы либо
- * исчерпали суточную квоту.
- *
- * Расплата — только английский язык: названия и описания не переведены.
- */
+private const val DEFAULT_URL = "https://v3-cinemeta.strem.io"
+private const val CATALOG_URL = "https://cinemeta-catalogs.strem.io"
+
+internal class CinemetaHttpFailure(val status: Int) : IOException("Cinemeta: HTTP $status")
+internal class EmptyCatalogException : IOException("Cinemeta: нет карточек")
+
+/** Основной каталог без ключа и запасной источник при недоступности TMDB. */
 class CinemetaRepository(
-    private val baseUrl: String = "https://v3-cinemeta.strem.io",
+    private val baseUrl: String = DEFAULT_URL,
     private val suppliedClient: OkHttpClient? = null,
     private val reportFailure: (String, Exception) -> Unit = { type, error ->
         android.util.Log.w("GigaTvSearch", "Cinemeta $type search failed", error)
     }
 ) {
 
-    // На этом ТВ пинг до Cloudflare 5 мс, но HTTPS висел ~8 с: соединение
-    // стопорилось на IPv6 (happy-eyeballs). Резолвим только в IPv4.
-    private val ipv4Dns = object : Dns {
-        override fun lookup(hostname: String): List<InetAddress> {
-            val all = Dns.SYSTEM.lookup(hostname)
-            val v4 = all.filterIsInstance<Inet4Address>()
-            return v4.ifEmpty { all }
-        }
+    // На части ТВ IPv6 тормозит. Сохраняем его для сетей без рабочего IPv4.
+    private val ipv4First = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> =
+            Dns.SYSTEM.lookup(hostname).sortedBy { it !is Inet4Address }
     }
 
     private val client = suppliedClient ?: OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .callTimeout(25, TimeUnit.SECONDS)
-        .dns(ipv4Dns)
+        .dns(ipv4First)
         .build()
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    /**
-     * Одна попытка: повтор с таймаутом растягивал холодную загрузку — если один
-     * ряд отвечает медленно, awaitAll ждёт именно его. Единичные сбои каталога
-     * лечит кнопка «Обновить», а деталей — «Повторить».
-     */
-    private class HttpFailure(val status: Int) : IOException("Cinemeta: HTTP $status")
-
-    private suspend fun get(path: String): String {
-        repeat(2) { attempt ->
-            try {
-                val request = Request.Builder().url("${baseUrl.trimEnd('/')}$path")
-                if (attempt > 0) request.header("Cache-Control", "no-cache")
-                return client.newCall(request.build()).awaitParsed { r ->
-                    if (!r.isSuccessful) throw HttpFailure(r.code)
-                    r.body?.string() ?: throw IOException("Cinemeta: пустой ответ")
-                }
-            } catch (e: HttpFailure) {
-                if (attempt > 0 || e.status !in 500..599) throw e
-                delay(350)
+    private suspend fun get(path: String, directUrl: String? = null): String {
+        val request = Request.Builder().url("${baseUrl.trimEnd('/')}$path")
+            .header("User-Agent", APP_USER_AGENT)
+        suspend fun fetch(): String {
+            val call = client.newCall(request.build())
+            // Обе попытки главной укладываются в прежний бюджет в 25 секунд.
+            if (directUrl != null) call.timeout().timeout(12, TimeUnit.SECONDS)
+            return call.awaitParsed { response ->
+                if (!response.isSuccessful) throw CinemetaHttpFailure(response.code)
+                response.body?.string() ?: throw IOException("Cinemeta: пустой ответ")
             }
         }
-        error("Unreachable")
+        try {
+            return fetch()
+        } catch (e: IOException) {
+            // Для главной при недоступности узла перенаправления пробуем адрес
+            // назначения Cinemeta. Не повторяем 4xx и ошибки сертификатов.
+            when (e) {
+                is CinemetaHttpFailure -> if (e.status !in 500..599) throw e
+                is UnknownHostException, is SocketException, is InterruptedIOException ->
+                    if (directUrl == null) throw e
+                else -> throw e
+            }
+            delay(350)
+            if (directUrl != null) request.url(directUrl)
+            request.header("Cache-Control", "no-cache")
+            return fetch()
+        }
     }
 
-    private suspend fun catalog(path: String, strict: Boolean = false): List<CinemetaItem> {
-        return runCatching {
-            val body = get(path)
-            json.decodeFromString(CatalogResponse.serializer(), body).metas
-        }.getOrElse {
-            if (it is CancellationException) throw it
-            if (strict) throw it
-            emptyList()
+    private suspend fun catalog(path: String, directUrl: String? = null): List<CinemetaItem> {
+        val body = get(path, directUrl)
+        val metas = json.decodeFromString(CatalogResponse.serializer(), body).metas
+        // Одна битая карточка не должна скрывать весь ряд.
+        val items = metas.mapNotNull { element ->
+            try {
+                json.decodeFromJsonElement(CinemetaItem.serializer(), element)
+                    .takeIf { it.numericId > 0 && it.name.isNotBlank() }
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }.distinctBy { it.numericId }
+        if (metas.isNotEmpty() && items.isEmpty()) {
+            throw SerializationException("Cinemeta: нет корректных карточек")
         }
+        return items
     }
 
     /** Ряды главного экрана; порядок задаёт порядок на экране. */
-    val homeRowSpecs = listOf(
+    private val homeRowSpecs = listOf(
         "Популярные фильмы" to "/catalog/movie/top.json",
         "Популярные сериалы" to "/catalog/series/top.json",
         "Высокий рейтинг IMDb" to "/catalog/movie/imdbRating.json"
     )
 
-    /** Один ряд каталога. */
-    suspend fun loadRow(spec: Pair<String, String>): Pair<String, List<CatalogMovie>> =
-        withContext(Dispatchers.IO) {
-            spec.first to catalog(spec.second).map { it.toCatalog() }
-        }
-
-    suspend fun homeRows(): List<Pair<String, List<CatalogMovie>>> = withContext(Dispatchers.IO) {
-        homeRowSpecs.map { spec -> async { loadRow(spec) } }
-            .awaitAll()
-            .filter { it.second.isNotEmpty() }
+    /** Публикуем каждый готовый ряд, оставляя сохранённые карточки до замены. */
+    suspend fun homeRows(
+        cached: CatalogRows = emptyList(),
+        onRows: suspend (CatalogRows) -> Unit = {}
+    ): CatalogRows = withContext(Dispatchers.IO) {
+        val slots = homeRowSpecs.map { (title, _) ->
+            cached.firstOrNull { (name, movies) ->
+                name == title && movies.isNotEmpty() && movies.all { it.source == CatalogRepository.SRC_CINEMETA }
+            }
+        }.toMutableList()
+        val lock = Mutex()
+        var updated = false
+        val failures = homeRowSpecs.mapIndexed { index, (title, path) ->
+            async {
+                val direct = if (baseUrl == DEFAULT_URL) {
+                    val catalogId = path.substringAfterLast('/').removeSuffix(".json")
+                    "$CATALOG_URL/$catalogId$path"
+                } else null
+                val movies = try {
+                    catalog(path, direct).map { it.toCatalog() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    return@async e
+                }
+                if (movies.isNotEmpty()) lock.withLock {
+                    updated = true
+                    slots[index] = title to movies
+                    onRows(slots.filterNotNull())
+                }
+                null
+            }
+        }.awaitAll().filterNotNull()
+        if (!updated) throw failures.firstOrNull() ?: EmptyCatalogException()
+        slots.filterNotNull()
     }
 
     suspend fun search(query: String): List<CatalogMovie> = withContext(Dispatchers.IO) {
@@ -155,7 +197,7 @@ class CinemetaRepository(
         val results = listOf("movie", "series").map { type ->
             async {
                 try {
-                    Result.success(catalog("/catalog/$type/top/search=$q.json", strict = true))
+                    Result.success(catalog("/catalog/$type/top/search=$q.json"))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -175,7 +217,7 @@ class CinemetaRepository(
             val g = URLEncoder.encode(genre, "UTF-8")
             // Extras Stremio-аддонов склеиваются через '&' внутри сегмента пути.
             val skip = if (page > 1) "&skip=${(page - 1) * 100}" else ""
-            catalog("/catalog/$type/top/genre=$g$skip.json", strict = true).map { it.toCatalog() }
+            catalog("/catalog/$type/top/genre=$g$skip.json").map { it.toCatalog() }
         }
 
     suspend fun details(numericId: Int, series: Boolean): CatalogMovie? =
@@ -184,7 +226,9 @@ class CinemetaRepository(
             val imdb = "tt" + numericId.toString().padStart(7, '0')
             runCatching {
                 val body = get("/meta/$type/$imdb.json")
-                json.decodeFromString(MetaResponse.serializer(), body).meta?.toCatalog()
+                json.decodeFromString(MetaResponse.serializer(), body).meta
+                    ?.takeIf { it.numericId == numericId && it.name.isNotBlank() }
+                    ?.toCatalog()
             }.getOrElse {
                 if (it is CancellationException) throw it
                 null
