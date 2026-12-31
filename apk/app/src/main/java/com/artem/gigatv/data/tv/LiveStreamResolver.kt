@@ -41,7 +41,7 @@ internal object LiveStreamResolver {
                 (data["streams"] as? JsonObject)?.playlist("m3u8", source)
             }
             LiveSource.RUTUBE -> {
-                val id = requireNotNull(channel.rutubeId)
+                val id = channel.rutubeId
                 // Без адреса страницы сервис вернёт права для своего сайта вместо встраивания.
                 val root = calls.fetch("https://rutube.ru/api/play/options/$id/" +
                     "?referer=https%3A%2F%2Fappassets.androidplatform.net%2F")

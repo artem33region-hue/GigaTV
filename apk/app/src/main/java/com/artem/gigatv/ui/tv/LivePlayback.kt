@@ -2,6 +2,15 @@ package com.artem.gigatv.ui.tv
 
 import com.artem.gigatv.data.tv.LiveSource
 
+internal const val LIVE_ROUTE = "live/{id}"
+
+// Эфир остаётся в разделе «TV каналы». Скрытие панели включается только явно.
+internal fun railSelection(route: String, topLevel: Boolean, liveFullscreen: Boolean): String? = when {
+    topLevel -> route
+    route == LIVE_ROUTE && !liveFullscreen -> "tv"
+    else -> null
+}
+
 internal enum class LivePhase { Connecting, Buffering, AwaitingVideo, Playing, Paused, Suppressed }
 
 internal fun livePhase(paused: Boolean, running: Boolean, firstFrame: Boolean, suppressed: Boolean = false): LivePhase = when {

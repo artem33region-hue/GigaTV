@@ -32,7 +32,13 @@ import com.artem.gigatv.ui.theme.SurfaceDark
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun LiveTvScreen(initial: TvChannel, onBack: (TvChannel) -> Unit) {
+internal fun LiveTvScreen(
+    initial: TvChannel,
+    fullscreen: Boolean,
+    toggleFullscreen: () -> Unit,
+    onChannelChange: (TvChannel) -> Unit,
+    onBack: () -> Unit
+) {
     var selectedId by rememberSaveable(initial.rutubeId) { mutableStateOf(initial.rutubeId) }
     val channel = liveChannels.firstOrNull { it.rutubeId == selectedId } ?: initial
     val owner = LocalLifecycleOwner.current
@@ -46,12 +52,20 @@ internal fun LiveTvScreen(initial: TvChannel, onBack: (TvChannel) -> Unit) {
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
-    BackHandler { onBack(channel) }
+    BackHandler(onBack = onBack)
     if (lifecycle != Lifecycle.State.RESUMED) return
     key(channel, session) {
-        ChannelPlayback(channel, paused, onPauseChanged = { paused = it },
-            switch = { selectedId = adjacentChannel(channel, it).rutubeId },
-            back = { onBack(channel) })
+        ChannelPlayback(
+            channel, paused, onPauseChanged = { paused = it },
+            fullscreen = fullscreen,
+            toggleFullscreen = toggleFullscreen,
+            switch = { step ->
+                val next = adjacentChannel(channel, step)
+                selectedId = next.rutubeId
+                onChannelChange(next)
+            },
+            back = onBack
+        )
     }
 }
 
@@ -60,6 +74,8 @@ private fun ChannelPlayback(
     channel: TvChannel,
     paused: Boolean,
     onPauseChanged: (Boolean) -> Unit,
+    fullscreen: Boolean,
+    toggleFullscreen: () -> Unit,
     switch: (Int) -> Unit,
     back: () -> Unit
 ) {
@@ -188,8 +204,17 @@ private fun ChannelPlayback(
                     AppButton(modifier = Modifier.focusRequester(focus), onClick = {
                         if (failed) playback(true) else options = false
                     }) { Text(if (failed) "Повторить" else "К эфиру") }
-                    AppButton(onClick = { context.openTvPage(channel) }) {
-                        Text(if (channel.website == null) "Открыть RUTUBE" else "Открыть сайт")
+                    if (failed) {
+                        AppButton(onClick = { context.openTvPage(channel) }) {
+                            Text(if (channel.website == null) "Открыть RUTUBE" else "Открыть сайт")
+                        }
+                    } else {
+                        AppButton(onClick = {
+                            options = false
+                            toggleFullscreen()
+                        }) {
+                            Text(if (fullscreen) "Показать панель" else "На весь экран")
+                        }
                     }
                     AppButton(onClick = { switch(1) }) { Text("Следующий канал") }
                     AppButton(onClick = back) { Text("Все каналы") }

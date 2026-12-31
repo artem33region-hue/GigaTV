@@ -19,42 +19,30 @@ internal fun LiveSource.acceptsUrl(url: String): Boolean {
 
 internal data class TvChannel(
     val name: String,
-    val rutubeId: String?,
+    val rutubeId: String,
     val logoUrl: String,
     val website: String? = null,
     val smotrimId: Int? = null,
-    val sources: List<LiveSource> = when {
-        smotrimId != null -> listOf(LiveSource.SMOTRIM, LiveSource.RUTUBE)
-        rutubeId != null -> listOf(LiveSource.RUTUBE)
-        else -> emptyList()
-    }
+    val sources: List<LiveSource> = if (smotrimId != null) listOf(LiveSource.SMOTRIM, LiveSource.RUTUBE)
+        else listOf(LiveSource.RUTUBE)
 ) {
     init {
-        require(rutubeId == null || videoId.matches(rutubeId))
-        require(website != null || rutubeId != null)
-        require(sources.isEmpty() || rutubeId != null)
+        require(videoId.matches(rutubeId))
+        require(sources.isNotEmpty())
         require(LiveSource.SMOTRIM !in sources || smotrimId != null)
     }
 
     val pageUrl: String get() = website ?: "https://rutube.ru/live/video/$rutubeId/"
 }
 
-// Открытые эфиры с https://rutube.ru/feeds/live/ и страницы вещателей.
-// Временные ссылки получаем при запуске. Каналы без разрешения на
-// встраивание и без собственного открытого эфира открываются отдельно.
-internal val tvChannels = listOf(
+// Одна сетка и один порядок переключения для всех встроенных эфиров.
+internal val liveChannels = listOf(
     TvChannel("Россия 1", "2742a3c42be661ea732705f80adb7bdd",
         "https://pic.rtbcdn.ru/user/2025-02-24/59/f2/59f297ee687a9efe83c248bb2cf17911.jpg",
         "https://smotrim.ru/channel/1", smotrimId = 1),
-    TvChannel("Первый канал", "c58f502c7bb34a8fcdd976b221fca292",
-        "https://pic.rtbcdn.ru/user/63/a2/63a2eb1886a45be2b1da64729397230c.jpg",
-        "https://www.1tv.ru/live", sources = emptyList()),
     TvChannel("НТВ", "c37cd74192c6bc3d6cd6077c0c4fd686",
         "https://pic.rtbcdn.ru/user/1f/ec/1fec36d83dfaabbf819c84a5cb044858.jpg",
         "https://www.ntv.ru/air/", sources = listOf(LiveSource.NTV)),
-    TvChannel("Матч ТВ", "11bbbec75a2ceb8cf446ad16813c6eec",
-        "https://pic.rtbcdn.ru/user/2026-02-27/64/39/64397155c301d1b9806907f1719f887e.jpg",
-        "https://matchtv.ru/on-air", sources = emptyList()),
     TvChannel("Россия 24", "ad6ba2e9e587406b29978b861b7b7dd1",
         "https://pic.rtbcdn.ru/user/2025-02-24/0a/86/0a86697fc1a160f1f63793578b64bfc9.jpg",
         "https://smotrim.ru/channel/3", smotrimId = 3),
@@ -90,29 +78,8 @@ internal val tvChannels = listOf(
         "https://pic.rtbcdn.ru/userchannel/2026-12-28/f4/0c/f40c56855b7a1a94501e2c18127b1260.jpg",
         "https://www.m24.ru/live"),
     TvChannel("РБК", "88f6485ee28d56daf13302ac6fe3d931",
-        "https://pic.rtbcdn.ru/user/1f/79/1f7921d6d623ef9459152aefef2dd3e7.jpg"),
-    TvChannel("Пятый канал", null,
-        "https://pic.rtbcdn.ru/user/ff/64/ff64a51d68312512bfbf77c06c28d23b.jpg",
-        "https://www.5-tv.ru/live/"),
-    TvChannel("РЕН ТВ", null,
-        "https://pic.rtbcdn.ru/user/a4/58/a458f9df89993ec2b63b91c1b36dad14.png",
-        "https://ren.tv/live"),
-    TvChannel("ТВ Центр", null,
-        "https://pic.rtbcdn.ru/user/2026-05-19/36/6c/366c9c1841e5f735507460f436167a8e.jpg",
-        "https://www.tvc.ru/live"),
-    TvChannel("СТС", null,
-        "https://pic.rtbcdn.ru/user/2026-01-15/9e/97/9e9734bce93945cd806ccca301bd7fbe.jpg",
-        "https://ctc.ru/online/"),
-    TvChannel("Домашний", null,
-        "https://pic.rtbcdn.ru/user/2026-07-06/64/bc/64bcf5fbd9b70b3ce7d7f21428d66eae.jpg",
-        "https://domashniy.ru/online"),
-    TvChannel("Карусель", null,
-        "https://www.karusel-tv.ru/images/icons/apple-touch-icon.png",
-        "https://www.karusel-tv.ru/live")
+        "https://pic.rtbcdn.ru/user/1f/79/1f7921d6d623ef9459152aefef2dd3e7.jpg")
 )
-
-internal val liveChannels = tvChannels.filter { it.sources.isNotEmpty() }
-internal val externalChannels = tvChannels.filter { it.sources.isEmpty() }
 
 internal fun adjacentChannel(channel: TvChannel, step: Int): TvChannel {
     val index = liveChannels.indexOf(channel)

@@ -13,7 +13,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveStreamResolverTest {
-    private val channel = tvChannels.single { it.smotrimId == 1 }
+    private val channel = liveChannels.single { it.smotrimId == 1 }
     private val smotrimUrl = "https://live.smotrim.ru/vgtrk/0/russia1-hd/index.m3u8"
     private val rutubeUrl = "https://bl.rutube.ru/live/index.m3u8?test=1"
     private val smotrim = """{
@@ -82,7 +82,7 @@ class LiveStreamResolverTest {
 
     @Test fun rejectsWrongChannelMissingTracksUnsafeUrlsAndOversizedUnknownLength() {
         for (invalid in listOf(
-            rutube.replace(channel.rutubeId!!, "0".repeat(32)),
+            rutube.replace(channel.rutubeId, "0".repeat(32)),
             rutube.replace("broadcast", "vod"), rutube.replace("\"has_video\":true", "\"has_video\":false"),
             rutube.replace("\"is_video\":true", "\"is_video\":false"),
             rutube.replace("\"is_audio\":true", "\"is_audio\":false"),
@@ -92,14 +92,13 @@ class LiveStreamResolverTest {
         )) assertFalse(assertThrows(IOException::class.java) { resolve(invalid) } is LiveAccessDenied)
     }
 
-    @Test fun ntvUsesItsOwnPlaylistAndExternalChannelsCannotStartTheResolver() {
-        val ntv = tvChannels.single { it.name == "НТВ" }
+    @Test fun ntvUsesItsOwnPlaylistAndRejectsUnlistedSources() {
+        val ntv = liveChannels.single { it.name == "НТВ" }
         assertEquals("https://cdn.ntv.ru/ntv0_hd/index.m3u8", runBlocking {
             LiveStreamResolver.resolve(ntv, LiveSource.NTV, client)
         })
-        val external = tvChannels.first { it.sources.isEmpty() }
         assertThrows(IllegalArgumentException::class.java) {
-            runBlocking { LiveStreamResolver.resolve(external, LiveSource.RUTUBE, client) }
+            runBlocking { LiveStreamResolver.resolve(ntv, LiveSource.RUTUBE, client) }
         }
         assertTrue(requests.isEmpty())
     }

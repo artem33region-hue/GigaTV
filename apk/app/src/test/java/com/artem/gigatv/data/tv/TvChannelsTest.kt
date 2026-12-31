@@ -6,11 +6,11 @@ import org.junit.Test
 
 class TvChannelsTest {
     @Test fun eachChannelHasAUniqueNameAndAnHttpsPage() {
-        assertEquals(tvChannels.size, tvChannels.distinctBy { it.name }.size)
+        assertEquals(liveChannels.size, liveChannels.distinctBy { it.name }.size)
         assertEquals(liveChannels.size, liveChannels.distinctBy { it.rutubeId }.size)
         assertTrue(liveChannels.any { it.name == "Россия 1" })
         assertTrue(liveChannels.any { it.name == "НТВ" })
-        for (channel in tvChannels) {
+        for (channel in liveChannels) {
             for (url in listOf(channel.pageUrl, channel.logoUrl)) {
                 val uri = URI(url)
                 assertEquals("https", uri.scheme)
@@ -20,7 +20,7 @@ class TvChannelsTest {
         }
     }
 
-    @Test fun switchingGoesBothWaysAndSkipsChannelsRequiringABrowser() {
+    @Test fun switchingGoesBothWaysThroughExactlyTheChannelsInTheGrid() {
         assertEquals(liveChannels.first(), adjacentChannel(liveChannels.last(), 1))
         assertEquals(liveChannels.last(), adjacentChannel(liveChannels.first(), -1))
         val seen = mutableSetOf<TvChannel>()
@@ -33,9 +33,6 @@ class TvChannelsTest {
         }
         assertEquals(liveChannels.toSet(), seen)
         assertTrue(seen.all { it.sources.isNotEmpty() })
-        assertTrue(externalChannels.none { it in seen })
-        assertEquals(tvChannels.toSet(), seen + externalChannels)
-        assertTrue(externalChannels.map { it.name }.containsAll(listOf("Первый канал", "Матч ТВ")))
         assertEquals(listOf(LiveSource.NTV), seen.single { it.name == "НТВ" }.sources)
         assertEquals(setOf(1, 3, 4), seen.mapNotNull { it.smotrimId }.toSet())
         assertTrue(seen.all { it.sources.distinct() == it.sources })
@@ -58,6 +55,13 @@ class TvChannelsTest {
         for (bad in listOf("", "https://example.org", "abc", "';alert(1)//", "0".repeat(33))) {
             assertThrows(IllegalArgumentException::class.java) { original.copy(rutubeId = bad) }
         }
-        assertThrows(IllegalArgumentException::class.java) { original.copy(rutubeId = null, website = null) }
+    }
+
+    @Test fun aWebsiteAloneCannotCreateAChannelTile() {
+        val original = liveChannels.first()
+        assertNotNull(original.website)
+        assertThrows(IllegalArgumentException::class.java) {
+            original.copy(sources = emptyList(), smotrimId = null)
+        }
     }
 }

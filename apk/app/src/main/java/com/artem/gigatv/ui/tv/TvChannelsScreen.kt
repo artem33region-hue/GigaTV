@@ -14,7 +14,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,7 +25,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,10 +37,8 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import com.artem.gigatv.data.tv.TvChannel
-import com.artem.gigatv.data.tv.externalChannels
 import com.artem.gigatv.data.tv.liveChannels
 import com.artem.gigatv.ui.theme.CardDark
-import com.artem.gigatv.ui.theme.TextMuted
 
 internal val TvIcon = ImageVector.Builder("TV", 24.dp, 24.dp, 24f, 24f).apply {
     path(fill = SolidColor(Color.Black)) {
@@ -66,9 +62,8 @@ private fun Context.tryOpen(url: String, target: String? = null): Boolean {
 }
 
 internal fun Context.openTvPage(channel: TvChannel) {
-    val id = channel.rutubeId
-    if (id != null && (channel.sources.isEmpty() || channel.website == null)) {
-        val link = "rutube://rutube.ru/live/video/$id/"
+    if (channel.website == null) {
+        val link = "rutube://rutube.ru/live/video/${channel.rutubeId}/"
         if (tryOpen(link, "ru.rutube.app.tv") || tryOpen(link, "ru.rutube.app")) return
     }
     if (!tryOpen(channel.pageUrl)) {
@@ -78,12 +73,9 @@ internal fun Context.openTvPage(channel: TvChannel) {
 
 @Composable
 internal fun TvChannelsScreen(lastChannel: String?, onPlay: (String) -> Unit) {
-    val context = LocalContext.current
     val focus = remember { FocusRequester() }
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    var lastWebsite by rememberSaveable { mutableStateOf<String?>(null) }
-    val selected = externalChannels.firstOrNull { it.pageUrl == lastWebsite }
-        ?: liveChannels.firstOrNull { it.rutubeId == lastChannel } ?: liveChannels.first()
+    val selected = liveChannels.firstOrNull { it.rutubeId == lastChannel } ?: liveChannels.first()
     LaunchedEffect(lifecycle) {
         if (lifecycle == Lifecycle.State.RESUMED) {
             withFrameNanos { }
@@ -102,16 +94,7 @@ internal fun TvChannelsScreen(lastChannel: String?, onPlay: (String) -> Unit) {
             Spacer(Modifier.width(7.dp))
             Text("Прямой эфир", style = MaterialTheme.typography.labelLarge)
         }
-        ChannelGrid(liveChannels, selected, focus) { channel ->
-            lastWebsite = null
-            onPlay(requireNotNull(channel.rutubeId))
-        }
-        Text("В приложениях и на сайтах телеканалов", style = MaterialTheme.typography.titleMedium,
-            color = TextMuted, modifier = Modifier.padding(top = 6.dp))
-        ChannelGrid(externalChannels, selected, focus) {
-            lastWebsite = it.pageUrl
-            context.openTvPage(it)
-        }
+        ChannelGrid(liveChannels, selected, focus) { channel -> onPlay(channel.rutubeId) }
     }
 }
 
