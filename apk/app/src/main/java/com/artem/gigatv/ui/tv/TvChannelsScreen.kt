@@ -39,8 +39,8 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import com.artem.gigatv.data.tv.TvChannel
+import com.artem.gigatv.data.tv.externalChannels
 import com.artem.gigatv.data.tv.liveChannels
-import com.artem.gigatv.data.tv.tvChannels
 import com.artem.gigatv.ui.theme.CardDark
 import com.artem.gigatv.ui.theme.TextMuted
 
@@ -53,16 +53,27 @@ internal val TvIcon = ImageVector.Builder("TV", 24.dp, 24.dp, 24f, 24f).apply {
     }
 }.build()
 
-internal fun Context.openTvPage(channel: TvChannel) {
-    try {
-        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(channel.pageUrl)).addCategory(Intent.CATEGORY_BROWSABLE))
-        return
+private fun Context.tryOpen(url: String, target: String? = null): Boolean {
+    return try {
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(target))
+        true
     } catch (_: ActivityNotFoundException) {
-        // На Android TV часто нет установленного браузера.
+        false
     } catch (_: SecurityException) {
-        // Прошивка может запрещать открытие внешнего приложения.
+        false
     }
-    Toast.makeText(this, "Для открытия сайта нужен браузер на телевизоре", Toast.LENGTH_LONG).show()
+}
+
+internal fun Context.openTvPage(channel: TvChannel) {
+    val id = channel.rutubeId
+    if (id != null && (channel.sources.isEmpty() || channel.website == null)) {
+        val link = "rutube://rutube.ru/live/video/$id/"
+        if (tryOpen(link, "ru.rutube.app.tv") || tryOpen(link, "ru.rutube.app")) return
+    }
+    if (!tryOpen(channel.pageUrl)) {
+        Toast.makeText(this, "Для этого эфира нужно приложение канала или браузер", Toast.LENGTH_LONG).show()
+    }
 }
 
 @Composable
@@ -71,7 +82,7 @@ internal fun TvChannelsScreen(lastChannel: String?, onPlay: (String) -> Unit) {
     val focus = remember { FocusRequester() }
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     var lastWebsite by rememberSaveable { mutableStateOf<String?>(null) }
-    val selected = tvChannels.firstOrNull { it.website != null && it.website == lastWebsite }
+    val selected = externalChannels.firstOrNull { it.pageUrl == lastWebsite }
         ?: liveChannels.firstOrNull { it.rutubeId == lastChannel } ?: liveChannels.first()
     LaunchedEffect(lifecycle) {
         if (lifecycle == Lifecycle.State.RESUMED) {
@@ -95,10 +106,10 @@ internal fun TvChannelsScreen(lastChannel: String?, onPlay: (String) -> Unit) {
             lastWebsite = null
             onPlay(requireNotNull(channel.rutubeId))
         }
-        Text("На сайтах телеканалов", style = MaterialTheme.typography.titleMedium,
+        Text("В приложениях и на сайтах телеканалов", style = MaterialTheme.typography.titleMedium,
             color = TextMuted, modifier = Modifier.padding(top = 6.dp))
-        ChannelGrid(tvChannels.filter { it.rutubeId == null }, selected, focus) {
-            lastWebsite = it.website
+        ChannelGrid(externalChannels, selected, focus) {
+            lastWebsite = it.pageUrl
             context.openTvPage(it)
         }
     }

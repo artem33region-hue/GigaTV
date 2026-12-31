@@ -1,42 +1,66 @@
 package com.artem.gigatv.data.tv
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
 private val videoId = Regex("[0-9a-f]{32}")
+
+internal enum class LiveSource { SMOTRIM, NTV, RUTUBE }
+
+// Проверяем также дочерние плейлисты, сегменты и ключи из HLS.
+internal fun LiveSource.acceptsUrl(url: String): Boolean {
+    val uri = url.toHttpUrlOrNull() ?: return false
+    if (!uri.isHttps || uri.port != 443 || uri.username.isNotEmpty() || uri.password.isNotEmpty()) return false
+    return when (this) {
+        LiveSource.SMOTRIM -> uri.host == "live.smotrim.ru"
+        LiveSource.NTV -> uri.host == "cdn.ntv.ru"
+        LiveSource.RUTUBE -> uri.host.endsWith(".rutube.ru") || uri.host.endsWith(".rtbcdn.ru")
+    }
+}
 
 internal data class TvChannel(
     val name: String,
     val rutubeId: String?,
     val logoUrl: String,
-    val website: String? = null
+    val website: String? = null,
+    val smotrimId: Int? = null,
+    val sources: List<LiveSource> = when {
+        smotrimId != null -> listOf(LiveSource.SMOTRIM, LiveSource.RUTUBE)
+        rutubeId != null -> listOf(LiveSource.RUTUBE)
+        else -> emptyList()
+    }
 ) {
     init {
         require(rutubeId == null || videoId.matches(rutubeId))
         require(website != null || rutubeId != null)
+        require(sources.isEmpty() || rutubeId != null)
+        require(LiveSource.SMOTRIM !in sources || smotrimId != null)
     }
 
     val pageUrl: String get() = website ?: "https://rutube.ru/live/video/$rutubeId/"
 }
 
 // Открытые эфиры с https://rutube.ru/feeds/live/ и страницы вещателей.
-// В списке только постоянные адреса. Доступность эфира определяет плеер канала.
+// Временные ссылки получаем при запуске. Каналы без разрешения на
+// встраивание и без собственного открытого эфира открываются отдельно.
 internal val tvChannels = listOf(
     TvChannel("Россия 1", "2742a3c42be661ea732705f80adb7bdd",
         "https://pic.rtbcdn.ru/user/2025-02-24/59/f2/59f297ee687a9efe83c248bb2cf17911.jpg",
-        "https://smotrim.ru/channel/1"),
+        "https://smotrim.ru/channel/1", smotrimId = 1),
     TvChannel("Первый канал", "c58f502c7bb34a8fcdd976b221fca292",
         "https://pic.rtbcdn.ru/user/63/a2/63a2eb1886a45be2b1da64729397230c.jpg",
-        "https://www.1tv.ru/live"),
+        "https://www.1tv.ru/live", sources = emptyList()),
     TvChannel("НТВ", "c37cd74192c6bc3d6cd6077c0c4fd686",
         "https://pic.rtbcdn.ru/user/1f/ec/1fec36d83dfaabbf819c84a5cb044858.jpg",
-        "https://www.ntv.ru/air/"),
+        "https://www.ntv.ru/air/", sources = listOf(LiveSource.NTV)),
     TvChannel("Матч ТВ", "11bbbec75a2ceb8cf446ad16813c6eec",
         "https://pic.rtbcdn.ru/user/2026-02-27/64/39/64397155c301d1b9806907f1719f887e.jpg",
-        "https://matchtv.ru/on-air"),
+        "https://matchtv.ru/on-air", sources = emptyList()),
     TvChannel("Россия 24", "ad6ba2e9e587406b29978b861b7b7dd1",
         "https://pic.rtbcdn.ru/user/2025-02-24/0a/86/0a86697fc1a160f1f63793578b64bfc9.jpg",
-        "https://smotrim.ru/channel/3"),
+        "https://smotrim.ru/channel/3", smotrimId = 3),
     TvChannel("Россия Культура", "d0c0d69362edfbe706cb82d973439bb5",
         "https://pic.rtbcdn.ru/user/2025-02-24/92/f4/92f4d552d5bba89a37690873515d4211.jpg",
-        "https://smotrim.ru/channel/4"),
+        "https://smotrim.ru/channel/4", smotrimId = 4),
     TvChannel("ОТР", "faa934385b83f9e8a92f5484defae5fa",
         "https://pic.rtbcdn.ru/userchannel/2026-12-28/68/fd/68fd949756003cae1c0edeb74775da61.jpg",
         "https://otr-online.ru/online"),
@@ -87,7 +111,8 @@ internal val tvChannels = listOf(
         "https://www.karusel-tv.ru/live")
 )
 
-internal val liveChannels = tvChannels.filter { it.rutubeId != null }
+internal val liveChannels = tvChannels.filter { it.sources.isNotEmpty() }
+internal val externalChannels = tvChannels.filter { it.sources.isEmpty() }
 
 internal fun adjacentChannel(channel: TvChannel, step: Int): TvChannel {
     val index = liveChannels.indexOf(channel)

@@ -32,10 +32,28 @@ class TvChannelsTest {
             channel = next
         }
         assertEquals(liveChannels.toSet(), seen)
-        assertFalse(seen.any { it.rutubeId == null })
+        assertTrue(seen.all { it.sources.isNotEmpty() })
+        assertTrue(externalChannels.none { it in seen })
+        assertEquals(tvChannels.toSet(), seen + externalChannels)
+        assertTrue(externalChannels.map { it.name }.containsAll(listOf("Первый канал", "Матч ТВ")))
+        assertEquals(listOf(LiveSource.NTV), seen.single { it.name == "НТВ" }.sources)
+        assertEquals(setOf(1, 3, 4), seen.mapNotNull { it.smotrimId }.toSet())
+        assertTrue(seen.all { it.sources.distinct() == it.sources })
     }
 
-    @Test fun onlyVideoIdsCanBeUsedInTheEmbeddedPlayer() {
+    @Test fun streamAndSegmentAddressesStayOnTheExpectedHttpsHosts() {
+        assertTrue(LiveSource.RUTUBE.acceptsUrl("https://s1.rtbcdn.ru/path/123.ts?x=1"))
+        assertTrue(LiveSource.RUTUBE.acceptsUrl("https://river-1.rutube.ru/live/playlist.m3u8"))
+        for (uri in listOf(
+            "http://bl.rutube.ru/live", "https://bl.rutube.ru:4443/live",
+            "https://evilrutube.ru/live", "https://rtbcdn.ru.example.com/live",
+            "https://a:b@bl.rutube.ru/path", "https://127.0.0.1/live", "file:///etc/passwd"
+        )) assertFalse(uri, LiveSource.RUTUBE.acceptsUrl(uri))
+        assertFalse(LiveSource.NTV.acceptsUrl("https://bl.rutube.ru/live"))
+        assertFalse(LiveSource.SMOTRIM.acceptsUrl("https://cdn.ntv.ru/live"))
+    }
+
+    @Test fun onlyValidVideoIdsCanBeUsedForChannelNavigation() {
         val original = liveChannels.first()
         for (bad in listOf("", "https://example.org", "abc", "';alert(1)//", "0".repeat(33))) {
             assertThrows(IllegalArgumentException::class.java) { original.copy(rutubeId = bad) }
