@@ -81,7 +81,7 @@ import com.artem.gigatv.data.catalog.CatalogMovie
 import com.artem.gigatv.data.playlist.PlaylistItem
 import com.artem.gigatv.data.tv.liveChannels
 import com.artem.gigatv.ui.tv.LIVE_ROUTE
-import com.artem.gigatv.ui.tv.railSelection
+import com.artem.gigatv.ui.tv.needsHostRailInset
 import com.artem.gigatv.ui.tv.LiveTvScreen
 import com.artem.gigatv.ui.tv.TvChannelsScreen
 import com.artem.gigatv.ui.tv.TvIcon
@@ -277,9 +277,6 @@ fun AppNav(
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route?.substringBefore('?') ?: "home"
     val topLevel = MENU.any { it.route == route }
-    var liveFullscreen by remember(backStack) { mutableStateOf(false) }
-    val selectedSection = railSelection(route, topLevel, liveFullscreen)
-    val showRail = selectedSection != null
     val updateScope = rememberCoroutineScope()
     val repository = context.appContainer().updates
     val updates = remember(repository) {
@@ -340,7 +337,7 @@ fun AppNav(
     // при удалении экрана, и тогда Android TV снова раскрывает меню.
     LaunchedEffect(backStack, menuSelection) {
         val entry = backStack
-        if (!showRail || entry == null) {
+        if (!topLevel || entry == null) {
             focusTransfer = false
             return@LaunchedEffect
         }
@@ -359,12 +356,6 @@ fun AppNav(
         menuSelection++
         drawerState.setValue(DrawerValue.Closed)
         if (route == dest) return
-        // При выборе раздела из эфира сохраняем в стеке список каналов.
-        // Иначе повторное открытие раздела восстановит и запустит плеер.
-        if (route == LIVE_ROUTE) {
-            nav.popBackStack()
-            if (dest == "tv") return
-        }
         nav.navigate(dest) {
             // Внутри поиска «Назад» из карточки возвращает запрос. При смене
             // раздела через меню старую строку и позицию списка не восстанавливаем.
@@ -379,7 +370,7 @@ fun AppNav(
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = { drawerValue ->
-            if (showRail) {
+            if (topLevel) {
                 // Состояние меню читаем здесь, а не в теле AppNav: иначе открытие
                 // перекомпонует весь NavHost вместе с рядами постеров, и анимация
                 // проседает до ~117 мс на кадр вместо 8 мс.
@@ -397,7 +388,7 @@ fun AppNav(
                         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
                     ) {
                         MENU.forEach { entry ->
-                            val isCurrent = selectedSection == entry.route
+                            val isCurrent = route == entry.route
                             MenuRow(
                                 entry = entry,
                                 expanded = drawerValue == DrawerValue.Open,
@@ -420,8 +411,7 @@ fun AppNav(
             startDestination = "home",
             modifier = Modifier
                 .fillMaxSize()
-                // У списка и эфира один отступ даже во время перехода NavHost.
-                .padding(start = if (showRail) RAIL_WIDTH else 0.dp)
+                .padding(start = if (needsHostRailInset(route, topLevel)) RAIL_WIDTH else 0.dp)
                 // focusGroup: requestFocus на контейнере передаёт фокус первому
                 // элементу контента.
                 .focusRequester(contentFocus)
@@ -457,12 +447,14 @@ fun AppNav(
                 exitTransition = { if (targetState.destination.route == LIVE_ROUTE) ExitTransition.None else null },
                 popEnterTransition = { if (initialState.destination.route == LIVE_ROUTE) EnterTransition.None else null }
             ) { entry ->
-                TvChannelsScreen(lastChannel, onPlay = { id ->
-                    if (nav.currentBackStackEntry == entry && entry.lifecycle.currentState == Lifecycle.State.RESUMED) {
-                        lastChannel = id
-                        nav.navigate("live/$id") { launchSingleTop = true }
-                    }
-                })
+                Box(Modifier.fillMaxSize().padding(start = RAIL_WIDTH)) {
+                    TvChannelsScreen(lastChannel, onPlay = { id ->
+                        if (nav.currentBackStackEntry == entry && entry.lifecycle.currentState == Lifecycle.State.RESUMED) {
+                            lastChannel = id
+                            nav.navigate("live/$id") { launchSingleTop = true }
+                        }
+                    })
+                }
             }
             composable(
                 LIVE_ROUTE,
@@ -476,8 +468,6 @@ fun AppNav(
                 } else {
                     LiveTvScreen(
                         initial = channel,
-                        fullscreen = liveFullscreen,
-                        toggleFullscreen = { liveFullscreen = !liveFullscreen },
                         onChannelChange = { lastChannel = it.id },
                         onBack = {
                             if (nav.currentBackStackEntry == entry) nav.popBackStack()
@@ -558,7 +548,7 @@ fun AppNav(
         // Строго после NavHost: OnBackPressedDispatcher отдаёт приоритет
         // последнему зарегистрированному колбэку, иначе на любом экране,
         // кроме главного, Back уводил бы на «Главную» вместо закрытия меню.
-        BackHandler(enabled = showRail && drawerState.currentValue == DrawerValue.Open) {
+        BackHandler(enabled = topLevel && drawerState.currentValue == DrawerValue.Open) {
             drawerState.setValue(DrawerValue.Closed)
             runCatching { contentFocus.requestFocus() }
         }

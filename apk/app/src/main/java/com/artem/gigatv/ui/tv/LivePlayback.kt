@@ -17,12 +17,9 @@ internal fun ctcDocument(mainFrame: Boolean, url: String): Boolean {
         uri.encodedPath.startsWith("/ctc/") && uri.encodedPath.endsWith("/player.html")
 }
 
-// Эфир остаётся в разделе «TV каналы». Скрытие панели включается только явно.
-internal fun railSelection(route: String, topLevel: Boolean, liveFullscreen: Boolean): String? = when {
-    topLevel -> route
-    route == LIVE_ROUTE && !liveFullscreen -> "tv"
-    else -> null
-}
+// Сетка каналов имеет собственный отступ. При переходе в полноэкранный
+// эфир NavHost остаётся той же ширины и не растягивает карточки на один кадр.
+internal fun needsHostRailInset(route: String, topLevel: Boolean) = topLevel && route != "tv"
 
 internal enum class LivePhase { Connecting, Buffering, AwaitingVideo, Playing, WebPlayer, Paused, Suppressed }
 

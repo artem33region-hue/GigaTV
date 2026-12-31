@@ -28,14 +28,12 @@ class LivePlaybackTest {
         }
     }
 
-    @Test fun channelGridAndPlaybackKeepTheSameRailUnlessFullscreenIsRequested() {
-        val grid = railSelection("tv", topLevel = true, liveFullscreen = false)
-        assertEquals("tv", grid)
-        assertEquals(grid, railSelection(LIVE_ROUTE, topLevel = false, liveFullscreen = false))
-        assertNull(railSelection(LIVE_ROUTE, topLevel = false, liveFullscreen = true))
-        assertEquals(grid, railSelection("tv", topLevel = true, liveFullscreen = true))
-        assertNull(railSelection("player/{data}", topLevel = false, liveFullscreen = false))
-        assertEquals("home", railSelection("home", topLevel = true, liveFullscreen = false))
+    @Test fun channelGridAndFullscreenPlaybackKeepTheSameHostWidth() {
+        assertFalse(needsHostRailInset("tv", topLevel = true))
+        assertFalse(needsHostRailInset(LIVE_ROUTE, topLevel = false))
+        assertFalse(needsHostRailInset("player/{data}", topLevel = false))
+        assertTrue(needsHostRailInset("home", topLevel = true))
+        assertTrue(needsHostRailInset("search", topLevel = true))
     }
 
     @Test fun playbackRequiresBothRunningPlayerAndFirstFrame() {

@@ -35,8 +35,6 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun LiveTvScreen(
     initial: TvChannel,
-    fullscreen: Boolean,
-    toggleFullscreen: () -> Unit,
     onChannelChange: (TvChannel) -> Unit,
     onBack: () -> Unit
 ) {
@@ -58,8 +56,6 @@ internal fun LiveTvScreen(
     key(channel, session) {
         ChannelPlayback(
             channel, paused, onPauseChanged = { paused = it },
-            fullscreen = fullscreen,
-            toggleFullscreen = toggleFullscreen,
             switch = { step ->
                 val next = adjacentChannel(channel, step)
                 selectedId = next.id
@@ -75,8 +71,6 @@ private fun ChannelPlayback(
     channel: TvChannel,
     paused: Boolean,
     onPauseChanged: (Boolean) -> Unit,
-    fullscreen: Boolean,
-    toggleFullscreen: () -> Unit,
     switch: (Int) -> Unit,
     back: () -> Unit
 ) {
@@ -218,13 +212,6 @@ private fun ChannelPlayback(
                     if (failed) {
                         AppButton(onClick = { context.openTvPage(channel) }) {
                             Text(if (channel.website == null) "Открыть RUTUBE" else "Открыть сайт")
-                        }
-                    } else {
-                        AppButton(onClick = {
-                            options = false
-                            toggleFullscreen()
-                        }) {
-                            Text(if (fullscreen) "Показать панель" else "На весь экран")
                         }
                     }
                     AppButton(onClick = { switch(1) }) { Text("Следующий канал") }
