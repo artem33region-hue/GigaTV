@@ -44,10 +44,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalContext
-import com.artem.gigatv.data.update.UpdateInfo
-import kotlinx.coroutines.launch
+import com.artem.gigatv.ui.update.AppUpdates
 import kotlinx.coroutines.flow.first
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -268,35 +270,39 @@ fun AppNav(
             onDispose { dialog.dismiss() }
         }
     }
+    val backStack by nav.currentBackStackEntryAsState()
+    val route = backStack?.destination?.route?.substringBefore('?') ?: "home"
+    val topLevel = MENU.any { it.route == route }
     val updateScope = rememberCoroutineScope()
-    var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
-    LaunchedEffect(Unit) {
-        context.appContainer().updates.check().onSuccess { availableUpdate = it }
+    val repository = context.appContainer().updates
+    val updates = remember(repository) {
+        AppUpdates(updateScope, repository::check, repository::download)
     }
-    availableUpdate?.let { info ->
+    // У Activity с singleTask композиция переживает возврат из лаунчера.
+    // Следим за Activity вне NavHost, чтобы смена разделов не запускала проверку.
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { updates.requestCheck(manually = false) }
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val canPrompt = lifecycle == Lifecycle.State.RESUMED && topLevel && pairing == null &&
+        pendingPlay.value == null && pendingQuery.value == null && backStack != null
+    LaunchedEffect(updates.report) {
+        val message = updates.report ?: return@LaunchedEffect
+        if (route != "home" && route != "settings" && !updates.downloading) {
+            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+    if (canPrompt) updates.available?.let { info ->
         DisposableEffect(info) {
             val dialog = android.app.AlertDialog.Builder(context)
-                .setTitle("Доступно обновление GigaTV ${info.versionName}")
+                .setTitle("Доступно обновление GigaTV ${info.versionName.ifBlank { info.versionCode.toString() }}")
                 .setMessage(info.notes.ifBlank { "Скачать и установить новую версию?" })
-                .setNegativeButton("Позже") { _, _ -> availableUpdate = null }
-                .setPositiveButton("Обновить") { _, _ ->
-                    availableUpdate = null
-                    updateScope.launch {
-                        context.appContainer().updates.download(info).onFailure {
-                            android.widget.Toast.makeText(context,
-                                "Не удалось обновить: ${it.message}", android.widget.Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-                .setOnCancelListener { availableUpdate = null }
+                .setNegativeButton("Позже") { _, _ -> updates.dismiss() }
+                .setPositiveButton("Обновить") { _, _ -> updates.install() }
+                .setOnCancelListener { updates.dismiss() }
                 .create()
             dialog.show()
             onDispose { dialog.dismiss() }
         }
     }
-    val backStack by nav.currentBackStackEntryAsState()
-    val route = backStack?.destination?.route?.substringBefore('?') ?: "home"
-    val topLevel = MENU.any { it.route == route }
 
     // Пришли из карточки на домашнем экране — сразу открываем плеер.
     LaunchedEffect(pendingPlay.value) {
@@ -412,6 +418,7 @@ fun AppNav(
         ) {
             composable("home") {
                 HomeScreen(
+                    updates = updates,
                     onOpenMovie = { m: CatalogMovie -> nav.openMovie(m.source, m.id, m.isSeries) },
                     onOpenLocal = { item -> nav.openLocal(item) },
                     onResume = { url, title, poster -> nav.openPlayer(url, title, poster) },
@@ -460,7 +467,7 @@ fun AppNav(
                 TorrentsScreen(onPlay = { url, title -> nav.openPlayer(url, title) })
             }
             composable("sources") { SourcesScreen() }
-            composable("settings") { SettingsScreen() }
+            composable("settings") { SettingsScreen(updates) }
 
             composable("movie/{source}/{id}?s={s}") { entry ->
                 val source = entry.arguments?.getString("source") ?: return@composable

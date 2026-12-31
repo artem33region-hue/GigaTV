@@ -31,9 +31,10 @@ the phone app moves to the background and resume when it returns.
 
 ## Updates on the television
 
-GigaTV checks for updates when it starts. When a newer version is available,
-it offers to download the APK and open Android's installer. A manual check is
-also available under Settings → Application update.
+GigaTV checks for updates at startup and when it returns from the background.
+Choose **Проверить обновление** at the top of Home or Settings to check manually.
+Confirm the download to open Android's installer. Choosing **Позже** silences
+automatic prompts for that version until the app process restarts.
 
 The default update manifest is:
 

@@ -27,10 +27,12 @@ import com.artem.gigatv.data.catalog.CatalogRepository
 import com.artem.gigatv.ui.components.AppButton
 import com.artem.gigatv.ui.components.AppTextField
 import com.artem.gigatv.ui.theme.TextMuted
+import com.artem.gigatv.ui.update.AppUpdates
+import com.artem.gigatv.ui.update.UpdateButton
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsScreen() {
+internal fun SettingsScreen(updates: AppUpdates) {
     val container = LocalContext.current.appContainer()
     val scope = rememberCoroutineScope()
 
@@ -44,8 +46,6 @@ fun SettingsScreen() {
 
     val savedUpdateUrl by container.settings.updateUrl.collectAsState(initial = "")
     var updateInput by remember { mutableStateOf("") }
-    var updateReport by remember { mutableStateOf<String?>(null) }
-    var updateBusy by remember { mutableStateOf(false) }
     var historyReport by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
@@ -55,6 +55,19 @@ fun SettingsScreen() {
     ) {
         item(key = "title") {
             Text("Настройки", style = MaterialTheme.typography.headlineMedium)
+        }
+
+        item(key = "check-update") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    UpdateButton(updates)
+                    Text("GigaTV ${BuildConfig.VERSION_NAME}", color = TextMuted)
+                }
+                updates.report?.let { Text(it, color = TextMuted) }
+            }
         }
 
         item(key = "catalog-switch") {
@@ -163,9 +176,9 @@ fun SettingsScreen() {
 
         item(key = "update") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Обновление приложения", style = MaterialTheme.typography.titleLarge)
+                Text("Источник обновлений", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    updateReport ?: if (savedUpdateUrl.isBlank()) "Адрес не задан." else "Адрес: $savedUpdateUrl",
+                    savedUpdateUrl.ifBlank { "Адрес не задан." },
                     color = TextMuted
                 )
                 Row(
@@ -182,43 +195,12 @@ fun SettingsScreen() {
                         if (updateInput.isNotBlank()) {
                             scope.launch {
                                 container.settings.setUpdateUrl(updateInput)
+                                updates.sourceChanged()
                                 updateInput = ""
                             }
                         }
                     }) { Text("Сохранить") }
                 }
-                AppButton(enabled = !updateBusy, onClick = update@ {
-                    if (updateBusy) return@update
-                    updateBusy = true
-                    scope.launch {
-                        try {
-                            updateReport = "Проверяем…"
-                            container.updates.check()
-                                .onSuccess { info ->
-                                    when {
-                                        savedUpdateUrl.isBlank() -> updateReport = "Сначала укажите адрес."
-                                        info == null -> updateReport = "Установлена последняя версия " +
-                                            BuildConfig.VERSION_NAME + "."
-                                        else -> {
-                                            val v = info.versionName
-                                            updateReport = "Найдена версия $v, скачиваем…"
-                                            container.updates.download(info).fold(
-                                                onSuccess = {
-                                                    updateReport = "Найдена версия $v, запускаем установку…"
-                                                },
-                                                onFailure = { e ->
-                                                    updateReport = "Не удалось обновить GigaTV: ${e.message}"
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                                .onFailure { updateReport = "Проверка не удалась: ${it.message}" }
-                        } finally {
-                            updateBusy = false
-                        }
-                    }
-                }) { Text(if (updateBusy) "Обновляем…" else "Проверить обновление") }
             }
         }
 
@@ -230,12 +212,6 @@ fun SettingsScreen() {
                     Text("Отключить все телефонные пульты")
                 }
             }
-        }
-        item(key = "about") {
-            Text(
-                "GigaTV ${BuildConfig.VERSION_NAME}",
-                color = TextMuted
-            )
         }
     }
 }

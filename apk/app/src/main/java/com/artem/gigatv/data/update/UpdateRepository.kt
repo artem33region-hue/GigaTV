@@ -84,16 +84,21 @@ class UpdateRepository(
         return parsed.toString()
     }
 
-    /** null — обновления нет или адрес не задан. */
+    /** Успешный null означает, что сервер подтвердил отсутствие новой версии. */
     suspend fun check(): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
-        val url = settings.updateUrl.first().trim()
-        if (url.isEmpty()) return@withContext Result.success(null)
         runCatching {
+            val url = settings.updateUrl.first().trim()
+            check(url.isNotBlank()) { "Укажите адрес обновлений в настройках." }
             val manifestUrl = requireHttps(url, "адрес обновления")
-            val body = client.newCall(Request.Builder().url(manifestUrl).build()).readUpdateManifest()
+            val call = client.newCall(Request.Builder().url(manifestUrl)
+                .header("Cache-Control", "no-cache").build())
+            call.timeout().timeout(20, TimeUnit.SECONDS)
+            val body = call.readUpdateManifest()
             if (!body.trimStart().startsWith("{")) error("по адресу лежит не JSON")
             val info = json.decodeFromString(UpdateInfo.serializer(), body)
-            if (info.versionCode <= BuildConfig.VERSION_CODE || info.url.isBlank()) return@runCatching null
+            check(info.versionCode > 0) { "Сервер не указал номер версии." }
+            if (info.versionCode <= BuildConfig.VERSION_CODE) return@runCatching null
+            check(info.url.isNotBlank()) { "Сервер не указал ссылку на APK." }
             // Адрес APK может указывать куда угодно, в том числе на другой хост,
             // — проверяем его до того, как покажем пользователю кнопку.
             requireHttps(info.url, "адрес APK")

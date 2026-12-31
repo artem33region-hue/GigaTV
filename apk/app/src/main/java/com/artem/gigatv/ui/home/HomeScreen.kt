@@ -2,10 +2,12 @@ package com.artem.gigatv.ui.home
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -37,6 +39,8 @@ import com.artem.gigatv.ui.components.AppButton
 import com.artem.gigatv.ui.components.MovieCard
 import com.artem.gigatv.ui.components.RowTitle
 import com.artem.gigatv.ui.theme.TextMuted
+import com.artem.gigatv.ui.update.AppUpdates
+import com.artem.gigatv.ui.update.UpdateButton
 import java.io.InterruptedIOException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
@@ -62,8 +66,10 @@ internal fun catalogFailureMessage(error: Throwable): String = when (error) {
     else -> "Не удалось загрузить каталог. Проверьте подключение телевизора к интернету."
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun HomeScreen(
+internal fun HomeScreen(
+    updates: AppUpdates,
     onOpenMovie: (CatalogMovie) -> Unit,
     onOpenLocal: (PlaylistItem) -> Unit,
     onResume: (url: String, title: String, poster: String?) -> Unit,
@@ -106,22 +112,30 @@ fun HomeScreen(
         modifier = Modifier.fillMaxSize()
     ) {
         item(key = "header") {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = EDGE)
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = EDGE),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "GigaTV",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.weight(1f))
-                AppButton(onClick = onOpenFavorites) { Text("★ Избранное (${favorites.size})") }
-                AppButton(onClick = {
-                    refreshTick++
-                    scope.launch { container.playlists.refresh() }
-                }) { Text(if (catalogError != null) "Повторить" else "Обновить") }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "GigaTV",
+                        modifier = Modifier.align(Alignment.CenterVertically),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.weight(1f))
+                    AppButton(onClick = onOpenFavorites) { Text("★ Избранное (${favorites.size})") }
+                    AppButton(onClick = {
+                        refreshTick++
+                        scope.launch { container.playlists.refresh() }
+                    }) { Text(if (catalogError != null) "Повторить" else "Обновить каталог") }
+                    UpdateButton(updates)
+                }
+                updates.report?.let { Text(it, color = TextMuted, modifier = Modifier.align(Alignment.End)) }
             }
         }
 
